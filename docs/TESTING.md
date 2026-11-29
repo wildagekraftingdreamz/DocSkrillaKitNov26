@@ -78,18 +78,56 @@ The media ships its bundled tools **extracted**, not as archives:
   WIM compresses them.
 * A module may declare an `entrypoint` (`testdisk-7.2/testdisk_win.exe`,
   `Autoruns64.exe`, `ventoy-1.1.18/altexe/Ventoy2Disk_X64.exe`,
-  `memtest64.efi`). The entrypoint must be a 64-bit binary: the amd64 media
-  carries no 32-bit subsystem, so a 32-bit entrypoint is present and verified
-  but cannot run (see the launch test below). When that
-  file exists the runner reports `ready` and starts it directly. Without one it
-  still reports `archived` and refuses to run, which is what the host tree does:
-  it holds the pinned archives and nothing extracted.
+  `memtest64.efi`). When that file exists the runner reads its PE/COFF machine
+  type and reports `ready` only if it was built for the host's architecture; a
+  32-bit entrypoint on the amd64 media reports `incompatible` and is refused
+  instead of being started (see "32-bit payloads" below). Without an entrypoint
+  it still reports `archived` and refuses to run, which is what the host tree
+  does: it holds the pinned archives and nothing extracted.
 
 Inspect the staged tree without booting:
 
 ```
 vendor\7zip\_7z.exe l build\winpe\media\media\sources\boot.wim | Select-String payloads
 ```
+
+## 32-bit payloads, and why the media stays amd64
+
+The launch test below ended in "This version of ... is not compatible with the
+version of Windows you're running" because `testdisk-7.2.win.zip` is an all-i386
+archive and the amd64 image has no 32-bit subsystem. Two fixes were possible;
+only one is worth doing.
+
+**An x86 WinPE build is a dead end.** Microsoft stopped shipping 32-bit WinPE in
+the WinPE add-on with the ADK for Windows 11 22H2; the last supported 32-bit
+WinPE is the Windows 10 2004 add-on (10.1.19041), so it means pinning the whole
+build to an unsupported kit. It also cannot boot 64-bit UEFI firmware, which is
+most machines this kit will meet, and it cannot run the 64-bit payloads the kit
+already ships (`Autoruns64.exe`, `Ventoy2Disk_X64.exe`, `memtest64.efi`). It
+would trade one incompatible half of the catalogue for the other.
+
+**A 64-bit build of the same tool is the fix.** CGSecurity publishes
+`testdisk-7.2.win64.zip` beside the 32-bit archive. Its layout is identical
+(`testdisk-7.2/testdisk_win.exe`) and every executable and DLL in it is
+`IMAGE_FILE_MACHINE_AMD64` (`0x8664`), so the catalogue now pins that archive
+(`sha256 e97e203c…`, 26.1 MB) and nothing else changes.
+
+The rule that follows: an entrypoint must be built for the media's
+architecture, and the runner enforces it instead of letting a matching checksum
+imply it. Staging still proves the archive is the pinned one; the machine-type
+check lives in `src/docskrilla/runner.py` (`pe_machine`, `host_arch`) because
+only the runner knows what it is about to start.
+
+For the i386 archive that prompted this check the state is now `incompatible`
+rather than `ready`, with this detail:
+
+    testdisk_win.exe is 32-bit i386 but this host is amd64; a Windows PE image
+    can only start executables built for its own architecture
+
+A 64-bit entrypoint such as `Autoruns64.exe` still reports `ready`, and the
+state is also a refusal: `run` reports `payload incompatible: ...` without
+starting the process, so a 32-bit tool can no longer look launchable on the host
+and fail on the target machine.
 
 ## Boot test
 
@@ -187,7 +225,9 @@ through to PXE.
 
   That is not a staging fault: all four executables in `testdisk-7.2.win.zip`
   are `IMAGE_FILE_MACHINE_I386` (`0x14c`), and the ADK's amd64 `WinPE_OCs` ships
-  no WoW64 component, so the image has no 32-bit subsystem at all. The same
+  no WoW64 component, so the image has no 32-bit subsystem at all. That
+  archive has since been replaced by the win64 pin; these frames remain the
+  record of the failure that motivated it. The same
   mechanism does run a 64-bit payload — `--type
   'x:\docskrillakit\payloads\autoruns\autoruns64.exe'` loads `Autoruns64.exe`
   (`0x8664`, extracted from its zip into `boot.wim`) and paints the Sysinternals
@@ -207,10 +247,9 @@ through to PXE.
   disabled (`docs/SECURITY.md`).
 * **Real hardware**, including network drivers: the base WinPE image has no NIC
   driver for most machines, so anything network-dependent is untested.
-* **Most payloads are still unlaunched, and 32-bit ones cannot run at all.**
-  `Autoruns64.exe` is the only staged tool started inside the booted VM, and
-  only as far as its license dialog. TestDisk for Windows is 32-bit only
-  upstream, so its entrypoint is present, checksum-verified and reported
-  `ready`, yet the amd64 image cannot execute it; the same applies to any
-  other 32-bit payload. Closing that needs an x86 WinPE build or 64-bit
-  builds of the tools.
+* **Most payloads are still unlaunched.** `Autoruns64.exe` is the only staged
+  tool started inside the booted VM, and only as far as its license dialog.
+  The 64-bit TestDisk archive is pinned and stages cleanly, but no image built
+  from it has been booted yet: the `8574c91b…` ISO predates the switch and still
+  carries the i386 build. Any 32-bit payload is now reported `incompatible` by
+  the runner rather than `ready`, so the media cannot quietly ship one again.

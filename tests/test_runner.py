@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,18 @@ from pathlib import Path
 from docskrilla import manifest as mf
 from docskrilla import platform_info
 from docskrilla import runner
+
+
+def _pe(machine: int) -> bytes:
+    """Smallest readable PE image: DOS header, e_lfanew, PE signature, COFF header."""
+    dos = bytearray(0x40)
+    dos[0:2] = b"MZ"
+    struct.pack_into("<I", dos, 0x3C, 0x40)
+    coff = b"PE\0\0" + struct.pack("<HH", machine, 1) + bytes(12)
+    return bytes(dos) + coff
+
+
+NATIVE_MACHINE = {"i386": 0x14C, "amd64": 0x8664, "arm64": 0xAA64}
 
 
 def _module(**overrides) -> mf.Module:
@@ -140,6 +153,49 @@ class RunnerTest(unittest.TestCase):
             state = runner.verify_payload(module, root)
             self.assertEqual(state["state"], "ready")
             self.assertIn("extracted", state["detail"])
+
+    def test_pe_machine_reads_the_coff_header(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "probe.exe"
+            binary.write_bytes(_pe(0x14C))
+            self.assertEqual(runner.pe_machine(binary), 0x14C)
+            binary.write_bytes(_pe(0x8664))
+            self.assertEqual(runner.pe_machine(binary), 0x8664)
+            # Anything unreadable stays unclassified instead of being refused.
+            binary.write_bytes(b"MZ")
+            self.assertIsNone(runner.pe_machine(binary))
+            binary.write_bytes(b"#!/bin/sh\n")
+            self.assertIsNone(runner.pe_machine(binary))
+
+    def test_native_entrypoint_is_ready(self) -> None:
+        native = NATIVE_MACHINE[runner.host_arch()]
+        module = _module(kind="payload", params=[], run={"default": ["probe"]},
+                         url="https://example.invalid/probe", entrypoint="probe.exe")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = mf.payload_dir(module.id, root)
+            target.mkdir(parents=True)
+            (target / "probe.exe").write_bytes(_pe(native))
+            self.assertEqual(runner.verify_payload(module, root)["state"], "ready")
+
+    def test_foreign_architecture_entrypoint_is_incompatible(self) -> None:
+        """A 32-bit entrypoint on amd64 WinPE is dead on arrival, not ready."""
+        host = runner.host_arch()
+        foreign = 0x8664 if host == "i386" else 0x14C
+        module = _module(kind="payload", params=[], run={"default": ["probe"]},
+                         url="https://example.invalid/probe", entrypoint="probe.exe")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = mf.payload_dir(module.id, root)
+            target.mkdir(parents=True)
+            (target / "probe.exe").write_bytes(_pe(foreign))
+            state = runner.verify_payload(module, root)
+            self.assertEqual(state["state"], "incompatible", state)
+            self.assertIn("probe.exe is", state["detail"])
+            self.assertEqual(state["host_arch"], host)
+            record = runner.run_module(module, execute=True, root=root)
+            self.assertIn("incompatible", record.note)
+            self.assertIsNone(record.exit_code)
 
     def test_run_records_do_not_collide(self) -> None:
         module = _module()

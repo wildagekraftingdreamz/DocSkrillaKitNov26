@@ -150,7 +150,14 @@ def cmd_verify(args) -> int:
             print(f"error: no module '{args.id}'", file=sys.stderr)
             return 2
         modules = [module]
-    tally = {"ready": 0, "archived": 0, "missing": 0, "unverified": 0, "mismatch": 0}
+    tally = {
+        "ready": 0,
+        "archived": 0,
+        "incompatible": 0,
+        "missing": 0,
+        "unverified": 0,
+        "mismatch": 0,
+    }
     for module in modules:
         state = runner.verify_payload(module)
         tally[state["state"]] = tally.get(state["state"], 0) + 1

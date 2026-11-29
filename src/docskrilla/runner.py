@@ -15,7 +15,9 @@ import hashlib
 import itertools
 import json
 import os
+import platform
 import shutil
+import struct
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -26,6 +28,79 @@ from docskrilla import platform_info as pi
 
 # Payloads that arrive as archives/installers cannot be executed directly.
 ARCHIVE_SUFFIXES = {".zip", ".7z", ".rar", ".gz", ".xz", ".tar", ".msi", ".iso"}
+
+# PE/COFF machine type -> (architecture, readable label). A WinPE image can only
+# start executables built for its own architecture: 32-bit WinPE was dropped from
+# the ADK after Windows 10 2004, and amd64 WinPE ships no WoW64, so a 32-bit
+# entrypoint on this media is present, verified and still dead on arrival.
+PE_MACHINES = {
+    0x14C: ("i386", "32-bit i386"),
+    0x1C0: ("arm", "32-bit arm"),
+    0x1C4: ("arm", "32-bit arm"),
+    0x200: ("ia64", "64-bit ia64"),
+    0x8664: ("amd64", "64-bit amd64"),
+    0xAA64: ("arm64", "64-bit arm64"),
+}
+
+
+def pe_machine(path: Path) -> int | None:
+    """PE/COFF machine type of an executable, or None when it is not a PE image.
+
+    Reads the DOS header, the `e_lfanew` offset and the COFF header only, so a
+    30 MB installer costs three small reads. Truncated, malformed and non-PE
+    files return None: the caller must not refuse a file it cannot classify
+    (entrypoints are not always binaries).
+    """
+    try:
+        with open(path, "rb") as handle:
+            dos = handle.read(0x40)
+            if len(dos) < 0x40 or dos[:2] != b"MZ":
+                return None
+            offset = struct.unpack_from("<I", dos, 0x3C)[0]
+            handle.seek(offset)
+            coff = handle.read(6)
+    except OSError:
+        return None
+    if len(coff) < 6 or coff[:4] != b"PE\0\0":
+        return None
+    return struct.unpack_from("<H", coff, 4)[0]
+
+
+def host_arch() -> str:
+    """Architecture of the running interpreter, in PE machine terms.
+
+    Pointer size decides the bitness because a 32-bit Python on 64-bit Windows
+    still reports `AMD64` from platform.machine(); the family comes from that
+    name so an arm64 build is not mistaken for amd64.
+    """
+    if struct.calcsize("P") * 8 == 32:
+        return "i386"
+    machine = platform.machine().lower()
+    if machine.startswith(("arm", "aarch")):
+        return "arm64"
+    return "amd64"
+
+
+def _wrong_architecture(module: mf.Module, binary: Path) -> dict | None:
+    """Report a payload binary built for another architecture, if it is one."""
+    machine = pe_machine(binary)
+    known = PE_MACHINES.get(machine or 0)
+    if known is None:
+        return None
+    host = host_arch()
+    if known[0] == host:
+        return None
+    return {
+        "module": module.id,
+        "kind": module.kind,
+        "state": "incompatible",
+        "detail": (
+            f"{binary.name} is {known[1]} but this host is {host}; "
+            "a Windows PE image can only start executables built for its own architecture"
+        ),
+        "pe_machine": hex(machine),
+        "host_arch": host,
+    }
 
 
 def sha256_file(path: Path, chunk: int = 1024 * 1024) -> str:
@@ -86,6 +161,9 @@ def verify_payload(module: mf.Module, root: Path | None = None) -> dict:
     # be resolved before payload_path's "a file must exist here" rule applies.
     entry = entrypoint_path(module, root)
     if entry is not None:
+        wrong = _wrong_architecture(module, entry)
+        if wrong is not None:
+            return wrong
         return {
             "module": module.id,
             "kind": module.kind,
@@ -125,6 +203,9 @@ def verify_payload(module: mf.Module, root: Path | None = None) -> dict:
             "state": "archived",
             "detail": f"{path.name} verified, but it is an archive and must be extracted to run",
         }
+    # No architecture gate here: without an entrypoint this is a fetched
+    # installer (nmap's is i386) that a 64-bit desktop runs through WoW64. Only
+    # a declared entrypoint is a promise about what the media will start.
     return {"module": module.id, "kind": module.kind, "state": "ready", "detail": str(path)}
 
 
@@ -214,6 +295,8 @@ def run_module(
             return finish(None, "payload checksum mismatch - refusing to run")
         if state["state"] == "unverified" and not allow_unverified:
             return finish(None, "payload has no pinned sha256 - rerun with --allow-unverified to execute")
+        if state["state"] == "incompatible":
+            return finish(None, f"payload incompatible: {state['detail']}")
         path = payload_path(module, root)
         entry = entrypoint_path(module, root)
         if entry is not None:
