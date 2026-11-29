@@ -1,0 +1,4 @@
+# Normalise text, but never let CRLF reach a shell script: a CRLF shebang
+# fails with "bad interpreter" when the Linux build script runs.
+* text=auto
+*.sh text eol=lf

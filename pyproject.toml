@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docskrillakit"
+version = "0.1.0"
+description = "DocSkrillaKit - bootable computer diagnostic and recovery toolkit"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [{ name = "DocSkrillaKit Project" }]
+dependencies = []
+
+[project.scripts]
+docskrilla = "docskrilla.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+docskrilla = ["*.json"]

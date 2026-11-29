@@ -1,0 +1,20 @@
+# Editor/agent-local metadata, not project source
+.freebuff/
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+
+# Downloaded third-party tool payloads (never commit binaries)
+payloads/
+vendor/
+
+# Runtime reports, logs and run records
+work/
+
+# Media artefacts
+*.iso
+*.img

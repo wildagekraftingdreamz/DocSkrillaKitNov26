@@ -1,0 +1,164 @@
+<#
+.SYNOPSIS
+    Builds the DocSkrillaKit Windows PE ISO with the Windows ADK.
+
+.DESCRIPTION
+    Wraps copype / dism / MakeWinPEMedia. The toolkit is staged into the mounted
+    WinPE image, startnet.cmd launches the DocSkrillaKit launcher, and the result
+    is an ISO in dist\ that make-usb.ps1 can write to a stick.
+
+.PARAMETER Arch
+    amd64 (default) or arm64. arm64 needs the matching ADK PE add-on.
+
+.PARAMETER OutDir
+    Where the ISO is written. Default: <repo>\dist
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File scripts\build-winpe.ps1
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('amd64', 'arm64')]
+    [string]$Arch = 'amd64',
+    [string]$OutDir = (Join-Path $PSScriptRoot '..\dist')
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$OutDir = [System.IO.Path]::GetFullPath($OutDir)
+$work = Join-Path $repo 'build\winpe'
+$media = Join-Path $work 'media'
+$mount = Join-Path $work 'mount'
+
+function Assert-Admin {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Run this script from an elevated PowerShell session (WinPE capture and mounting need admin).'
+    }
+}
+
+function Find-AdkTools {
+    $roots = @(
+        "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools",
+        "$env:ProgramFiles\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools"
+    )
+    foreach ($root in $roots) {
+        if (-not (Test-Path $root)) { continue }
+        $copype = Get-ChildItem -Path $root -Filter 'copype.cmd' -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match $Arch } | Select-Object -First 1
+        if ($copype) {
+            $peAddon = Join-Path (Split-Path (Split-Path $root -Parent) -Parent) 'Assessment and Deployment Kit\Windows Preinstallation Environment'
+            return @{ Tools = $copype.DirectoryName; PeAddon = $peAddon }
+        }
+    }
+    throw 'Windows ADK deployment tools not found. Install the Windows ADK plus the "Windows PE add-on" and re-run.'
+}
+
+if (-not $IsWindows -and $PSVersionTable.PSVersion.Major -ge 6) {
+    throw 'This script builds Windows media and must run on Windows.'
+}
+
+Write-Host 'DocSkrillaKit :: WinPE ISO build' -ForegroundColor Cyan
+Assert-Admin
+$adk = Find-AdkTools
+Write-Host "  ADK tools : $($adk.Tools)"
+
+if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+New-Item -ItemType Directory -Path $work -Force | Out-Null
+New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+
+Push-Location $adk.Tools
+try {
+    Write-Host '  copying WinPE base image...'
+    & .\copype.cmd $Arch $media | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "copype failed with exit code $LASTEXITCODE" }
+}
+finally {
+    Pop-Location
+}
+
+$wim = Join-Path $media 'media\sources\boot.wim'
+New-Item -ItemType Directory -Path $mount -Force | Out-Null
+Write-Host '  mounting boot.wim...'
+& dism.exe /Mount-Wim /WimFile:$wim /Index:1 /MountDir:$mount | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "dism /Mount-Wim failed with exit code $LASTEXITCODE" }
+
+try {
+    $stage = Join-Path $mount 'DocSkrillaKit'
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+    foreach ($item in @('src', 'manifest', 'scripts', 'README.md', 'pyproject.toml')) {
+        $source = Join-Path $repo $item
+        if (Test-Path $source) {
+            Copy-Item $source (Join-Path $stage $item) -Recurse -Force
+        }
+    }
+
+    # Bundle an embeddable Python so the launcher runs inside WinPE (no store, no installer).
+    $python = Join-Path $repo 'vendor\python-embed'
+    if (Test-Path $python) {
+        Copy-Item $python (Join-Path $stage 'python') -Recurse -Force
+        Write-Host '  embedded Python: bundled'
+    }
+    else {
+        Write-Warning 'vendor\python-embed missing - the media will boot but the Python launcher will not start.'
+        Write-Warning 'Download the Windows embeddable zip (3.12 x64), extract it to vendor\python-embed, then rebuild.'
+    }
+
+    # WinPE already ships WinPE-PowerShell; add the scripting stack the toolkit needs.
+    foreach ($package in @('WinPE-PowerShell', 'WinPE-Scripting', 'WinPE-WMI', 'WinPE-NetFx', 'WinPE-DismCmdlets')) {
+        & dism.exe /Image:$mount /Add-Package /PackagePath:"$($adk.PeAddon)\Windows Preinstallation Environment\$Arch\WinPE_OCs\$package.cab" /Quiet /NoRestart | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Warning "optional package $package not added (exit $LASTEXITCODE)" }
+    }
+
+    $startnet = @'
+@echo off
+wpeinit
+set PATH=%SYSTEMROOT%\system32;%SYSTEMROOT%;X:\DocSkrillaKit\python;X:\DocSkrillaKit\python\Scripts
+if exist X:\DocSkrillaKit\python\python.exe (
+    X:\DocSkrillaKit\python\python.exe -m docskrilla --manifest X:\DocSkrillaKit\manifest\tools.json info
+    set PYTHONPATH=X:\DocSkrillaKit\src
+    X:\DocSkrillaKit\python\python.exe -m docskrilla gui
+    if errorlevel 1 (
+        echo.
+        echo The launcher could not start. Opening a console for manual triage.
+        cmd.exe
+    )
+) else (
+    echo DocSkrillaKit: embedded Python missing from the media.
+    cmd.exe
+)
+'@
+    Set-Content -Path (Join-Path $mount 'Windows\System32\startnet.cmd') -Value $startnet -Encoding ASCII
+    Write-Host '  startnet.cmd written'
+}
+finally {
+    Write-Host '  unmounting boot.wim...'
+    & dism.exe /Unmount-Wim /MountDir:$mount /Commit | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        & dism.exe /Unmount-Wim /MountDir:$mount /Discard | Out-Host
+        throw 'Failed to commit the WinPE image; mount was discarded.'
+    }
+}
+
+$iso = Join-Path $OutDir 'DocSkrillaKit.iso'
+Write-Host '  building ISO...'
+Push-Location $adk.Tools
+try {
+    & .\MakeWinPEMedia.cmd /ISO $media $iso | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "MakeWinPEMedia failed with exit code $LASTEXITCODE" }
+}
+finally {
+    Pop-Location
+}
+
+if (-not (Test-Path $iso)) { throw "ISO not produced at $iso" }
+$size = [math]::Round((Get-Item $iso).Length / 1MB, 1)
+$hash = (Get-FileHash $iso -Algorithm SHA256).Hash
+
+Write-Host ''
+Write-Host "Built  : $iso ($size MB)" -ForegroundColor Green
+Write-Host "SHA256 : $hash"
+Write-Host "Next   : scripts\make-usb.ps1 -Iso `"$iso`" -DiskNumber <n>"
+Write-Host 'Test   : boot it in a VM in BOTH UEFI and legacy BIOS mode before trusting it on real hardware.'

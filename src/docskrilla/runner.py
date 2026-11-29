@@ -1,0 +1,191 @@
+"""Module execution.
+
+Safety model:
+  * dry-run unless --execute is passed;
+  * payload modules must have their payload present and checksum-matching
+    before execution unless --allow-unverified is passed;
+  * every invocation (including dry-runs) is written to work/runs/ as JSON;
+  * the child process output goes to work/logs/ for later triage.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import shutil
+import subprocess
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from docskrilla import manifest as mf
+from docskrilla import platform_info as pi
+
+
+def sha256_file(path: Path, chunk: int = 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            block = handle.read(chunk)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def payload_path(module: mf.Module, root: Path | None = None) -> Path | None:
+    """Locate the module payload: a file, or a directory with one entry point."""
+    directory = mf.payload_dir(module.id, root)
+    if not directory.is_dir():
+        return None
+    entries = [p for p in directory.iterdir()]
+    files = [p for p in entries if p.is_file()]
+    if not files:
+        return None
+    # Prefer a file named after the module, then the largest file.
+    preferred = [p for p in files if p.stem == module.id or p.stem.replace("-", "") == module.id.replace("-", "")]
+    if preferred:
+        return preferred[0]
+    return max(files, key=lambda p: p.stat().st_size)
+
+
+def verify_payload(module: mf.Module, root: Path | None = None) -> dict:
+    """Check payload presence and checksum. Never downloads anything."""
+    if module.kind == "builtin":
+        tool = None
+        argv = (module.run.get(pi.os_family()) or module.run.get("default") or [None])[0]
+        if argv:
+            tool = shutil.which(argv)
+        return {
+            "module": module.id,
+            "kind": module.kind,
+            "state": "ready" if tool else "missing",
+            "detail": tool or f"{argv} not on PATH",
+        }
+    path = payload_path(module, root)
+    if path is None:
+        return {
+            "module": module.id,
+            "kind": module.kind,
+            "state": "missing",
+            "detail": f"no payload in {mf.payload_dir(module.id, root)}",
+        }
+    actual = sha256_file(path)
+    if not module.sha256:
+        return {
+            "module": module.id,
+            "kind": module.kind,
+            "state": "unverified",
+            "detail": "payload present but manifest has no sha256 pin",
+            "actual_sha256": actual,
+        }
+    if actual != module.sha256:
+        return {
+            "module": module.id,
+            "kind": module.kind,
+            "state": "mismatch",
+            "detail": "checksum does not match the manifest",
+            "expected_sha256": module.sha256,
+            "actual_sha256": actual,
+        }
+    return {"module": module.id, "kind": module.kind, "state": "ready", "detail": str(path)}
+
+
+@dataclass
+class RunRecord:
+    module: str
+    argv: list[str]
+    executed: bool
+    exit_code: int | None
+    started_at: str
+    finished_at: str
+    duration_ms: int
+    note: str = ""
+    log: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _stamp() -> str:
+    """Microsecond precision: two runs in the same second must not overwrite."""
+    return dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+
+
+def _record_path(root: Path | None = None) -> Path:
+    base = (root or mf.repo_root()) / "work" / "runs"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / f"{_stamp()}-run.json"
+
+
+def _log_path(module_id: str, root: Path | None = None) -> Path:
+    base = (root or mf.repo_root()) / "work" / "logs"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / f"{_stamp()}-{module_id}.log"
+
+
+def run_module(
+    module: mf.Module,
+    params: dict[str, str] | None = None,
+    execute: bool = False,
+    allow_unverified: bool = False,
+    timeout: int = 1800,
+    root: Path | None = None,
+) -> RunRecord:
+    platform_key = pi.os_family()
+    argv, missing = module.argv_for(platform_key, params)
+    started = dt.datetime.now()
+    started_at = started.astimezone().isoformat(timespec="seconds")
+
+    def finish(exit_code: int | None, note: str, log: Path | None = None) -> RunRecord:
+        done = dt.datetime.now()
+        record = RunRecord(
+            module=module.id,
+            argv=argv or [],
+            executed=execute,
+            exit_code=exit_code,
+            started_at=started_at,
+            finished_at=done.astimezone().isoformat(timespec="seconds"),
+            duration_ms=int((done - started).total_seconds() * 1000),
+            note=note,
+            log=str(log) if log else "",
+        )
+        target = _record_path(root)
+        target.write_text(json.dumps(record.to_dict(), indent=2), encoding="utf-8")
+        return record
+
+    if not module.supported_on(platform_key):
+        return finish(None, f"module does not support platform '{platform_key}'")
+    if argv is None:
+        return finish(None, "no command mapping for this platform (boot this as a live image instead)")
+    if missing:
+        return finish(None, f"missing required parameter(s): {', '.join(missing)}")
+
+    if module.kind == "payload":
+        state = verify_payload(module, root)
+        if state["state"] == "missing":
+            return finish(None, f"payload missing: {state['detail']}")
+        if state["state"] == "mismatch" and not allow_unverified:
+            return finish(None, "payload checksum mismatch - refusing to run")
+        if state["state"] == "unverified" and not allow_unverified:
+            return finish(None, "payload has no pinned sha256 - rerun with --allow-unverified to execute")
+        path = payload_path(module, root)
+        if path is not None:
+            argv = [str(path), *argv[1:]]
+
+    if not execute:
+        return finish(None, "dry-run: not executed (pass --execute to run)")
+
+    log = _log_path(module.id, root)
+    try:
+        with open(log, "w", encoding="utf-8", errors="replace") as handle:
+            handle.write(f"# {module.name} ({module.id})\n# {' '.join(argv)}\n\n")
+            handle.flush()
+            proc = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT, timeout=timeout)
+    except FileNotFoundError:
+        return finish(127, "executable not found", log)
+    except subprocess.TimeoutExpired:
+        return finish(None, f"timed out after {timeout}s", log)
+    except OSError as exc:
+        return finish(None, f"could not start: {exc}", log)
+    return finish(proc.returncode, "completed", log)
