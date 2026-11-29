@@ -129,6 +129,11 @@ state is also a refusal: `run` reports `payload incompatible: ...` without
 starting the process, so a 32-bit tool can no longer look launchable on the host
 and fail on the target machine.
 
+The win64 build was then booted to be sure. Image `259f690e…` carries it, and
+typing its path at the console paints the TestDisk 7.2 banner and its log-file
+prompt (see the launch test below), so the encoding really was the whole
+problem.
+
 ## Boot test
 
 ```bash
@@ -240,6 +245,41 @@ through to PXE.
   in `work\boot\legacy-8574c91b\`. Logs, including the frame sizes of the
   TestDisk run: `work\boot-run-8574.log` and `work\boot-run-autoruns.log`.
 
+* **`259f690e…` (633.6 MB) runs the 64-bit TestDisk inside the booted VM.** It
+  is `4946cd7` plus the win64 pin, built with the same script, and boots legacy
+  with no keypress before launching TestDisk from the console:
+
+  ```bash
+  python scripts/qemu-boot.py legacy 330 --no-keypress --iso <path> \
+      --keys altf4 \
+      --type 'x:\docskrillakit\payloads\testdisk\testdisk-7.2\testdisk_win.exe'
+  ```
+
+  QEMU exited 0 after 12 frames. `k01-after-altf4.png` (22,622 B) shows the
+  launcher gone and `X:\Windows\System32>` under the banner, with the host line
+  `minint-3iufqk9 (Windows 11, AMD64)`, `firmware: bios`, `elevated: yes` and
+  `26 modules`. `typed-08.png`, `typed-12.png` and `typed-20.png` (27,408 B
+  each, byte-identical) show the window title
+
+  ```
+  Administrator: X:\windows\system32\cmd.exe - startnet.cmd - x:\docskrillakit\payloads\testdisk\testdisk-7.2\testdisk_win.exe
+  ```
+
+  and, below it, TestDisk running:
+
+  ```
+  TestDisk 7.2, Data Recovery Utility, February 2024
+  Christophe GRENIER <grenier@cgsecurity.org>
+  https://www.cgsecurity.org
+  ...
+  [ Create ] Create a new log file
+  ```
+
+  It stops on that first question, which is where an operator takes over. The
+  i386 archive's "not compatible with the version of Windows you're running" is
+  gone, so the 64-bit pin was the whole fix. Frames:
+  `work\boot\legacy-259f690e\`; log: `work\boot-run-259f.log`.
+
 ## Still unproven
 
 * **Secure Boot.** The image is unsigned; real hardware with Secure Boot on will
@@ -247,9 +287,9 @@ through to PXE.
   disabled (`docs/SECURITY.md`).
 * **Real hardware**, including network drivers: the base WinPE image has no NIC
   driver for most machines, so anything network-dependent is untested.
-* **Most payloads are still unlaunched.** `Autoruns64.exe` is the only staged
-  tool started inside the booted VM, and only as far as its license dialog.
-  The 64-bit TestDisk archive is pinned and stages cleanly, but no image built
-  from it has been booted yet: the `8574c91b…` ISO predates the switch and still
-  carries the i386 build. Any 32-bit payload is now reported `incompatible` by
-  the runner rather than `ready`, so the media cannot quietly ship one again.
+* **Most payloads are still unlaunched.** TestDisk and `Autoruns64.exe` are the
+  only staged tools started inside the booted VM, and only as far as their first
+  prompt (TestDisk's log-file question, Autoruns' license dialog) — no scan or
+  repair has been driven through. Any 32-bit payload is now reported
+  `incompatible` by the runner rather than `ready`, so the media cannot quietly
+  ship one again.
