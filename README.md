@@ -91,6 +91,12 @@ verifies every file against its pinned `sha256` and unpacks the archives, so the
 media boots with `testdisk`, `autoruns`, `ventoy` and `memtest86+` already
 extracted and reported `ready` instead of shipping zips the runner refuses.
 
+The same step reads the PE header of every declared entrypoint and fails the
+build when one is built for another machine type (`--target-arch`, `amd64` by
+default, or `arm64`). amd64 WinPE ships no WoW64, so a 32-bit tool would
+otherwise stage cleanly, checksum-verify and ship, and only be refused by the
+runner once someone tried to start it on the media.
+
 Before trusting the ISO, boot it in both **UEFI** and **legacy** mode.
 `scripts/qemu-boot.py` does that headless with a portable QEMU and saves screen
 dumps; see [`docs/TESTING.md`](docs/TESTING.md) for the setup and what the

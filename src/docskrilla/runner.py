@@ -103,6 +103,24 @@ def _wrong_architecture(module: mf.Module, binary: Path) -> dict | None:
     }
 
 
+def entrypoint_arch_problem(binary: Path, target: str = "amd64") -> str | None:
+    """Why a declared entrypoint cannot start on `target` media, or None.
+
+    The staging step calls this on the file it just staged, so a 32-bit tool
+    fails the build instead of shipping and only being caught by the runner at
+    launch. It compares against the media architecture rather than the host: a
+    build machine can be arm64 and still produce amd64 media.
+
+    Files that are not PE images stay unclassified, because an entrypoint may be
+    a script and refusing what cannot be read would block those too.
+    """
+    machine = pe_machine(binary)
+    known = PE_MACHINES.get(machine or 0)
+    if known is None or known[0] == target:
+        return None
+    return f"{binary.name} is {known[1]} but the media is {target}"
+
+
 def sha256_file(path: Path, chunk: int = 1024 * 1024) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:

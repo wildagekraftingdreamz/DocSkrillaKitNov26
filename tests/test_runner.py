@@ -197,6 +197,22 @@ class RunnerTest(unittest.TestCase):
             self.assertIn("incompatible", record.note)
             self.assertIsNone(record.exit_code)
 
+    def test_entrypoint_arch_gate_compares_to_the_media(self) -> None:
+        """The stager uses this, so the media arch is what matters, not the host."""
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "probe.exe"
+            binary.write_bytes(_pe(0x14C))
+            problem = runner.entrypoint_arch_problem(binary, "amd64")
+            self.assertIn("32-bit i386", problem or "")
+            self.assertIn("media is amd64", problem or "")
+            self.assertIsNone(runner.entrypoint_arch_problem(binary, "i386"))
+            binary.write_bytes(_pe(0x8664))
+            self.assertIsNone(runner.entrypoint_arch_problem(binary, "amd64"))
+            self.assertIn("64-bit amd64", runner.entrypoint_arch_problem(binary, "arm64") or "")
+            # An entrypoint that is not a PE image cannot be classified, so it passes.
+            binary.write_bytes(b"MZ")
+            self.assertIsNone(runner.entrypoint_arch_problem(binary, "amd64"))
+
     def test_run_records_do_not_collide(self) -> None:
         module = _module()
         with tempfile.TemporaryDirectory() as tmp:

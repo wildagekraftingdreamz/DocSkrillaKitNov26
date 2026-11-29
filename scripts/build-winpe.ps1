@@ -134,7 +134,7 @@ try {
         $hostPython = (Get-Command python -ErrorAction SilentlyContinue).Source
         if (-not $hostPython) { throw 'python not found on PATH - needed to stage payloads' }
         $stager = Join-Path $repo 'scripts\stage-payloads.py'
-        & $hostPython $stager --dest (Join-Path $stage 'payloads') --manifest (Join-Path $repo 'manifest\tools.json') | Out-Host
+        & $hostPython $stager --dest (Join-Path $stage 'payloads') --manifest (Join-Path $repo 'manifest\tools.json') --target-arch $Arch | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "payload staging failed with exit code $LASTEXITCODE" }
     }
     else {

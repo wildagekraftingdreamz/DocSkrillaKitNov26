@@ -129,6 +129,10 @@ state is also a refusal: `run` reports `payload incompatible: ...` without
 starting the process, so a 32-bit tool can no longer look launchable on the host
 and fail on the target machine.
 
+The staging step applies the same rule while building: a declared entrypoint
+whose PE machine is not the media architecture fails `stage-payloads.py`, so a
+32-bit tool cannot reach the ISO at all rather than being discovered at launch.
+
 The win64 build was then booted to be sure. Image `259f690e…` carries it, and
 typing its path at the console paints the TestDisk 7.2 banner and its log-file
 prompt (see the launch test below), so the encoding really was the whole
@@ -279,6 +283,22 @@ through to PXE.
   i386 archive's "not compatible with the version of Windows you're running" is
   gone, so the 64-bit pin was the whole fix. Frames:
   `work\boot\legacy-259f690e\`; log: `work\boot-run-259f.log`.
+
+  The same image is intact on the UEFI side of `efisys_noprompt.bin`:
+
+  ```bash
+  python scripts/qemu-boot.py uefi 330 --no-keypress --iso <path>
+  ```
+
+  8 frames, QEMU exit 0. `04-t060.png` (11,828 B) is the firmware hand-off,
+  `BdsDxe: loading Boot0001 "UEFI QEMU DVD-ROM QM00003" from
+  PciRoot(0x0)/Pci(0x1,0x0)/Ata(Secondary,Master,0x0)`, with no "press any key"
+  before it. The GUI is up at t+150 s (12,117 B) and byte-identical at t+210 s
+  and t+270 s (35,576 B), reporting `Loaded 26 module(s) [all]` and
+  `DocSkrillaKit 0.1.0 ready - windows host, elevated`. Swapping in the win64
+  TestDisk touched neither the ISO layout nor the boot loaders, so the UEFI
+  chain behaved exactly as on `73e27214…`. Frames:
+  `work\boot\uefi-259f690e\`; log: `work\boot-uefi-259f.log`.
 
 ## Still unproven
 

@@ -7,6 +7,10 @@ step at boot, and the runner refuses to execute an archive.
 
 Every entry is checked against its pinned sha256 first, so a build cannot ship a
 payload that was swapped after the manifest was pinned.
+
+A declared entrypoint is then read as a PE image and must match the media
+architecture (`--target-arch`): amd64 WinPE ships no WoW64, so a 32-bit tool
+would otherwise stage, verify and ship, and only be refused at launch.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docskrilla import manifest as mf  # noqa: E402
-from docskrilla.runner import sha256_file  # noqa: E402
+from docskrilla.runner import entrypoint_arch_problem, sha256_file  # noqa: E402
 
 
 def extract_zip(archive: Path, dest: Path) -> int:
@@ -86,6 +90,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dest", required=True, help="payloads directory inside the media tree")
     parser.add_argument("--manifest", help="path to an alternative tools.json")
     parser.add_argument("--root", help="repository root holding payloads/ (default: repo root)")
+    parser.add_argument(
+        "--target-arch",
+        default="amd64",
+        choices=["amd64", "arm64"],
+        help="architecture of the media being built; declared entrypoints must match it",
+    )
     args = parser.parse_args(argv)
 
     dest_root = Path(args.dest)
@@ -95,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     staged: list[str] = []
     problems: list[str] = []
     archives = 0
+    entrypoints = 0
 
     for module in catalogue.modules:
         if module.kind == "builtin":
@@ -111,10 +122,17 @@ def main(argv: list[str] | None = None) -> int:
             entry = dest / module.entrypoint
             if not entry.is_file():
                 problems.append(f"{module.id}: entrypoint '{module.entrypoint}' missing after staging")
+            else:
+                mismatch = entrypoint_arch_problem(entry, args.target_arch)
+                if mismatch:
+                    problems.append(f"{module.id}: entrypoint {mismatch}")
+                else:
+                    entrypoints += 1
 
     for line in staged:
         print(f"  {line}")
     print(f"  {len(staged)} payload module(s) staged, {archives} archive(s) extracted")
+    print(f"  {entrypoints} declared entrypoint(s) match the {args.target_arch} media")
     for problem in problems:
         print(f"  PROBLEM {problem}", file=sys.stderr)
     return 1 if problems else 0
