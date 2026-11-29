@@ -268,10 +268,31 @@ def _log_path(module_id: str, root: Path | None = None) -> Path:
     return base / f"{_stamp()}-{module_id}.log"
 
 
+def _spawn_detached(argv: list[str]) -> subprocess.Popen:
+    """Start an interactive tool in a window of its own and return at once.
+
+    `subprocess.run` would hold the caller until the tool exits and swallow its
+    output into a log file. That is wrong for a full-screen tool like TestDisk:
+    the launcher would freeze for the whole session and the operator would see
+    nothing. On Windows a new console is enough; elsewhere a terminal emulator
+    has to be found, and a GUI tool with no terminal is still started normally.
+    """
+    if pi.os_family() == "windows":
+        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+        return subprocess.Popen(argv, creationflags=flags)
+    for name in ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"):
+        terminal = shutil.which(name)
+        if terminal:
+            prefix = [terminal, "--"] if name == "gnome-terminal" else [terminal, "-e"]
+            return subprocess.Popen([*prefix, *argv])
+    return subprocess.Popen(argv)
+
+
 def run_module(
     module: mf.Module,
     params: dict[str, str] | None = None,
     execute: bool = False,
+    detach: bool = False,
     allow_unverified: bool = False,
     timeout: int = 1800,
     root: Path | None = None,
@@ -329,6 +350,21 @@ def run_module(
 
     if not execute:
         return finish(None, "dry-run: not executed (pass --execute to run)")
+
+    if detach:
+        # The tool keeps its own console, so its output cannot be captured here.
+        # The log records what was started and the record is written immediately.
+        log = _log_path(module.id, root)
+        log.write_text(
+            f"# {module.name} ({module.id})\n# {' '.join(argv)}\n"
+            "# started detached: the tool owns its own window\n",
+            encoding="utf-8",
+        )
+        try:
+            proc = _spawn_detached(argv)
+        except OSError as exc:
+            return finish(None, f"could not start: {exc}", log)
+        return finish(None, f"started in its own window (pid {proc.pid})", log)
 
     log = _log_path(module.id, root)
     try:

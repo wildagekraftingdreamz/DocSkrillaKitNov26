@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from docskrilla import manifest as mf
 from docskrilla import platform_info
@@ -212,6 +214,36 @@ class RunnerTest(unittest.TestCase):
             # An entrypoint that is not a PE image cannot be classified, so it passes.
             binary.write_bytes(b"MZ")
             self.assertIsNone(runner.entrypoint_arch_problem(binary, "amd64"))
+
+    def test_detached_launch_returns_before_the_tool_exits(self) -> None:
+        """The launcher cannot block on TestDisk for the whole session."""
+        module = _module(params=[], run={"default": ["probe"]})
+        fake = mock.Mock(pid=4242)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(runner, "_spawn_detached", return_value=fake) as spawn:
+                record = runner.run_module(module, execute=True, detach=True, root=Path(tmp))
+            spawn.assert_called_once_with(["probe"])
+            self.assertTrue(record.executed)
+            self.assertIsNone(record.exit_code)
+            self.assertIn("pid 4242", record.note)
+            self.assertTrue(Path(record.log).is_file())
+            self.assertIn("started detached", Path(record.log).read_text(encoding="utf-8"))
+
+    def test_windows_detach_opens_a_new_console(self) -> None:
+        new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+        with mock.patch.object(runner.pi, "os_family", return_value="windows"), \
+                mock.patch.object(runner.subprocess, "Popen") as popen:
+            runner._spawn_detached(["probe.exe"])
+        self.assertEqual(popen.call_args.kwargs.get("creationflags"), new_console)
+
+    def test_detach_does_not_bypass_the_payload_gate(self) -> None:
+        module = _module(kind="payload", params=[], run={"default": ["probe"]},
+                         url="https://example.invalid/probe")
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(runner, "_spawn_detached") as spawn:
+                record = runner.run_module(module, execute=True, detach=True, root=Path(tmp))
+            spawn.assert_not_called()
+            self.assertIn("payload missing", record.note)
 
     def test_run_records_do_not_collide(self) -> None:
         module = _module()

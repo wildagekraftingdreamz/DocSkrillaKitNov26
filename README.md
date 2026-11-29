@@ -18,7 +18,9 @@ DocSkrillaKit is organised like a small operating system for repair work:
   (`distribution: fetch`), which direct URL to download from, and the `sha256`
   that URL has to produce.
 * **Launcher** — a guided mode for non-technical users and an advanced mode with
-  full tool access.
+  full tool access. Tools start in a console of their own, anything above low
+  risk asks before it runs, and the report can be saved to any attached disk or
+  USB volume instead of staying in the PE ramdisk.
 
 ## Current status
 
@@ -29,7 +31,7 @@ DocSkrillaKit is organised like a small operating system for repair work:
 | Module catalogue + validator (26 modules, 7 categories) | working |
 | Safe module runner (dry-run default, checksum gating, run records) | working |
 | Payload fetcher with provenance records | working |
-| Tkinter launcher (guided + advanced modes) | working |
+| Tkinter launcher (guided + advanced modes, launches tools, saves reports to a real volume) | working |
 | WinPE ISO build script (Windows ADK) | written, needs ADK + embedded Python to produce media |
 | Linux live ISO build script | written, needs a prepared rootfs (`vendor/linux-root`) |
 | USB writer with system-disk guards | written, destructive — read the script before running it |
@@ -122,7 +124,9 @@ payloads/              downloaded tool payloads (git-ignored)
 ## Safety model
 
 * Diagnostics are **read-only**.
-* Module execution is **dry-run by default**; `--execute` is required to run.
+* Module execution is **dry-run by default** on the CLI; `--execute` is required
+  to run. The launcher executes on a clicked Run, and asks first for any tool
+  above `risk: low`.
 * Payload modules must be present and checksum-matched; unpinned payloads need
   `--allow-unverified`.
 * Every invocation is recorded under `work/runs/`, with child output in

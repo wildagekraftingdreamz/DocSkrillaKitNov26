@@ -7,11 +7,15 @@ widget existed, so Launcher() raised AttributeError on every start.
 from __future__ import annotations
 
 import io
+import tempfile
 import unittest
 from contextlib import redirect_stderr
+from pathlib import Path
 from unittest import mock
 
 from docskrilla import gui
+from docskrilla import manifest as mf
+from docskrilla import platform_info as pi
 
 
 class FakeWidget:
@@ -31,6 +35,22 @@ class FakeWidget:
 
     def see(self, _index) -> None:
         return None
+
+
+def _module(**overrides) -> mf.Module:
+    """A synthetic, low-risk module with no parameters."""
+    data = {
+        "id": "probe-demo",
+        "name": "Probe demo",
+        "category": "utilities",
+        "description": "synthetic module for launcher tests",
+        "kind": "builtin",
+        "platforms": [pi.os_family()],
+        "risk": "low",
+        "run": {"default": ["probe", "--version"]},
+    }
+    data.update(overrides)
+    return mf.Module.from_dict(data)
 
 
 class LogSinkTest(unittest.TestCase):
@@ -59,6 +79,101 @@ class LogSinkTest(unittest.TestCase):
         sink.attach(widget)
         sink.attach(widget)
         self.assertEqual(widget.lines, ["buffered\n"])
+
+
+class LaunchTest(unittest.TestCase):
+    """The Run button has to run, behind a prompt when the tool is risky."""
+
+    def _record(self) -> mock.Mock:
+        return mock.Mock(
+            executed=True, argv=["probe", "--version"],
+            note="started in its own window (pid 1)",
+        )
+
+    def test_low_risk_launches_without_a_prompt(self) -> None:
+        module = _module(risk="low")
+        confirm = mock.Mock(return_value=True)
+        with mock.patch.object(gui.runner, "run_module", return_value=self._record()) as run:
+            record = gui.launch_module(module, confirm=confirm)
+        confirm.assert_not_called()
+        self.assertIsNotNone(record)
+        self.assertTrue(run.call_args.kwargs["execute"])
+        self.assertTrue(run.call_args.kwargs["detach"])
+
+    def test_high_risk_is_confirmed_and_a_refusal_runs_nothing(self) -> None:
+        module = _module(risk="high")
+        with mock.patch.object(gui.runner, "run_module") as run:
+            record = gui.launch_module(module, confirm=lambda *_args: False)
+        self.assertIsNone(record)
+        run.assert_not_called()
+
+    def test_confirmation_sees_the_module_and_its_command(self) -> None:
+        module = _module(risk="medium")
+        seen: dict[str, object] = {}
+
+        def confirm(mod, argv):
+            seen["module"], seen["argv"] = mod, argv
+            return True
+
+        with mock.patch.object(gui.runner, "run_module", return_value=self._record()):
+            gui.launch_module(module, confirm=confirm)
+        self.assertEqual(seen["module"].id, "probe-demo")  # type: ignore[union-attr]
+        self.assertEqual(seen["argv"], ["probe", "--version"])
+
+    def test_dry_run_skips_the_prompt_and_does_not_execute(self) -> None:
+        module = _module(risk="high")
+        confirm = mock.Mock(return_value=True)
+        with mock.patch.object(gui.runner, "run_module", return_value=self._record()) as run:
+            gui.launch_module(module, confirm=confirm, dry_run=True)
+        confirm.assert_not_called()
+        self.assertFalse(run.call_args.kwargs["execute"])
+        self.assertFalse(run.call_args.kwargs["detach"])
+
+    def test_parameters_are_passed_through(self) -> None:
+        module = _module(params=["drive"], run={"default": ["chkdsk", "{drive}"]}, risk="medium")
+        with mock.patch.object(gui.runner, "run_module", return_value=self._record()) as run:
+            gui.launch_module(module, {"drive": "D:"}, confirm=lambda *_args: True)
+        self.assertEqual(run.call_args.kwargs["params"], {"drive": "D:"})
+
+
+class SaveReportTest(unittest.TestCase):
+    """A report that only exists in the PE ramdisk is lost at reboot."""
+
+    def _bundle(self, root: Path) -> tuple[Path, Path]:
+        reports = root / "work" / "reports"
+        reports.mkdir(parents=True)
+        json_path = reports / "diag-20260101-000000.json"
+        json_path.write_text("{}", encoding="utf-8")
+        html_path = reports / "diag-20260101-000000.html"
+        html_path.write_text("<html>report</html>", encoding="utf-8")
+        return json_path, html_path
+
+    def test_save_bundle_copies_both_files_onto_the_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = self._bundle(root)
+            target = root / "usb-volume"
+            written = gui.save_bundle(bundle, target)
+            self.assertEqual([p.name for p in written], [bundle[0].name, bundle[1].name])
+            self.assertEqual((target / bundle[1].name).read_text(encoding="utf-8"), "<html>report</html>")
+
+    def test_latest_bundle_finds_a_pair_even_after_a_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = self._bundle(root)
+            self.assertEqual(gui.latest_bundle(root), bundle)
+
+    def test_latest_bundle_is_none_without_reports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(gui.latest_bundle(Path(tmp)))
+
+    def test_latest_bundle_ignores_a_json_without_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports = root / "work" / "reports"
+            reports.mkdir(parents=True)
+            (reports / "diag-20260101-000000.json").write_text("{}", encoding="utf-8")
+            self.assertIsNone(gui.latest_bundle(root))
 
 
 class StartupTest(unittest.TestCase):

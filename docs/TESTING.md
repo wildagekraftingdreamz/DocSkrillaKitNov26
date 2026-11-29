@@ -307,6 +307,13 @@ through to PXE.
   disabled (`docs/SECURITY.md`).
 * **Real hardware**, including network drivers: the base WinPE image has no NIC
   driver for most machines, so anything network-dependent is untested.
+* **The launcher's Run button and Save report dialog are unit-tested, not
+  exercised inside the VM.** `launch_module`, the risk-prompt decision, the
+  report copy and the detached spawn are covered by `tests/test_gui.py`, and a
+  detached spawn was proven on the build host (the call returned in under a
+  second while the child wrote a marker file). No frame yet shows the GUI
+  launching a tool, or the save dialog writing to a second disk: the
+  console-typed launches above are still the only in-VM launch evidence.
 * **Most payloads are still unlaunched.** TestDisk and `Autoruns64.exe` are the
   only staged tools started inside the booted VM, and only as far as their first
   prompt (TestDisk's log-file question, Autoruns' license dialog) — no scan or

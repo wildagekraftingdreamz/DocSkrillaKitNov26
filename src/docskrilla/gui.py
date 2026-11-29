@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -119,6 +120,84 @@ def _open_path(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
+def needs_confirmation(module: mf.Module) -> bool:
+    """Anything that is not a low-risk tool gets a yes/no prompt before it runs."""
+    return (module.risk or "").strip().lower() != "low"
+
+
+def launch_module(
+    module: mf.Module,
+    params: dict[str, str] | None = None,
+    confirm: Callable[[mf.Module, list[str]], bool] | None = None,
+    dry_run: bool = False,
+    root: Path | None = None,
+) -> runner.RunRecord | None:
+    """Run or preview a module for the launcher; None means the operator refused.
+
+    `confirm` is injected so the yes/no decision stays out of Tk and can be
+    tested without a display. Execution is detached: `runner.run_module` would
+    otherwise block the Tk main loop for up to its timeout while an interactive
+    tool's window never appeared.
+    """
+    argv, _missing = module.argv_for(pi.os_family(), params or {})
+    if not dry_run and confirm is not None and needs_confirmation(module):
+        if not confirm(module, argv or []):
+            return None
+    return runner.run_module(
+        module, params=params, execute=not dry_run, detach=not dry_run, root=root
+    )
+
+
+def suggested_report_dir() -> str:
+    """A real disk to start the save dialog in, never the PE ramdisk.
+
+    Everything under X: on the rescue media lives in RAM, so offering X: would
+    invite the operator to save a report that disappears at reboot. Later drive
+    letters are tried first because USB sticks and data disks usually land
+    there.
+    """
+    if pi.os_family() == "windows":
+        mask = 0
+        try:
+            import ctypes
+
+            mask = ctypes.windll.kernel32.GetLogicalDrives()
+        except Exception:
+            mask = 0
+        for index in range(25, 2, -1):  # Z: back to C:
+            if not mask & (1 << index):
+                continue
+            candidate = f"{chr(65 + index)}:\\"
+            if candidate.upper() == "X:\\" or not Path(candidate).is_dir():
+                continue
+            return candidate
+    return str(Path.home())
+
+
+def latest_bundle(root: Path | None = None) -> tuple[Path, Path] | None:
+    """Newest JSON+HTML pair written by a diagnostics run, if one exists."""
+    reports = (root or mf.repo_root()) / "work" / "reports"
+    if not reports.is_dir():
+        return None
+    pairs = [p for p in reports.glob("*.json") if p.with_suffix(".html").is_file()]
+    if not pairs:
+        return None
+    newest = max(pairs, key=lambda p: p.stat().st_mtime)
+    return newest, newest.with_suffix(".html")
+
+
+def save_bundle(bundle: tuple[Path, Path], target: Path | str) -> list[Path]:
+    """Copy a report bundle onto a real volume, returning the written files."""
+    destination = Path(target)
+    destination.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for source in bundle:
+        copy = destination / source.name
+        shutil.copy2(source, copy)
+        written.append(copy)
+    return written
+
+
 class Launcher:
     def __init__(self) -> None:
         import tkinter as tk
@@ -129,6 +208,7 @@ class Launcher:
         self.log_sink = LogSink()
         self._ui_queue: queue.Queue[Callable[[], None]] = queue.Queue()
         self.last_html: Path | None = None
+        self.last_bundle: tuple[Path, Path] | None = None
         self.manifest = mf.load_manifest()
 
         self.root = tk.Tk()
@@ -218,6 +298,8 @@ class Launcher:
                    command=self.run_diagnostics).pack(side="left", padx=(0, 8))
         ttk.Button(actions, text="Open last report",
                    command=self.open_last_report).pack(side="left", padx=(0, 8))
+        ttk.Button(actions, text="Save report to disk...",
+                   command=self.save_report_to_disk).pack(side="left", padx=(0, 8))
         ttk.Button(actions, text="Advanced tools", command=lambda: self.notebook.select(1)).pack(side="left")
 
         ttk.Label(self.simple, text="Guided fixes", style="Panel.TLabel").pack(anchor="w", pady=(20, 6))
@@ -248,7 +330,8 @@ class Launcher:
         self.category.set("all")
         self.category.pack(side="left", padx=(8, 16))
         self.category.bind("<<ComboboxSelected>>", lambda _e: self._refresh_modules())
-        ttk.Button(bar, text="Run (dry-run)", command=self.run_selected).pack(side="left", padx=(0, 6))
+        ttk.Button(bar, text="Run tool", command=self.run_selected).pack(side="left", padx=(0, 6))
+        ttk.Button(bar, text="Dry run", command=self.run_dry).pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="Show details", command=self.show_selected).pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="Verify payloads", command=self.verify_payloads).pack(side="left")
 
@@ -338,19 +421,49 @@ class Launcher:
             f"{counts.get(diag.FAIL, 0)} fail, {counts.get(diag.SKIP, 0)} skipped"
         )
         self._log(f"report: {html_path}")
-        self.status.configure(text=f"Report saved: {json_path.name}")
+        self._log("On the rescue media this sits in the RAM disk - use 'Save report to disk' "
+                  "to keep a copy on a USB stick or internal disk.")
+        self.status.configure(text=f"Report ready: {json_path.name}")
         self.last_html = html_path
+        self.last_bundle = (json_path, html_path)
         _open_path(html_path)
+
+    def save_report_to_disk(self) -> None:
+        """Copy the current report bundle onto a disk or USB volume."""
+        from tkinter import filedialog
+
+        bundle = self.last_bundle or latest_bundle()
+        if bundle is None:
+            self._log("No report yet - run 'Diagnose this PC' first.")
+            return
+        chosen = filedialog.askdirectory(
+            title="Save the report to a disk or USB volume",
+            initialdir=suggested_report_dir(),
+            mustexist=True,
+            parent=self.root,
+        )
+        if not chosen:
+            self._log("Report not saved (dialog cancelled).")
+            return
+        try:
+            written = save_bundle(bundle, chosen)
+        except OSError as exc:
+            self._log(f"could not save the report to {chosen}: {exc}")
+            self.status.configure(text="Report not saved")
+            return
+        for path in written:
+            self._log(f"saved: {path}")
+        self.status.configure(text=f"Report saved to {chosen}")
 
     def open_last_report(self) -> None:
         if self.last_html and self.last_html.exists():
             _open_path(self.last_html)
             return
-        reports = sorted((mf.repo_root() / "work" / "reports").glob("*.html"))
-        if not reports:
+        bundle = latest_bundle()
+        if bundle is None:
             self._log("No report yet - run 'Diagnose this PC' first.")
             return
-        _open_path(reports[-1])
+        _open_path(bundle[1])
 
     def _set_row_state(self, module_id: str, state: str) -> None:
         """Update a row only if it is currently displayed (filters hide rows)."""
@@ -373,11 +486,65 @@ class Launcher:
         self._set_row_state(module.id, state["state"])
 
     def run_selected(self) -> None:
+        self._launch(dry_run=False)
+
+    def run_dry(self) -> None:
+        self._launch(dry_run=True)
+
+    def _launch(self, dry_run: bool) -> None:
         module = self._selected_module()
         if not module:
             return
-        record = runner.run_module(module, execute=False)
-        self._log(f"dry-run {module.id}: {' '.join(record.argv) or '(no command)'} -> {record.note}")
+        params = self._ask_params(module)
+        if params is None:
+            self._log(f"{module.id}: cancelled before launch")
+            return
+        record = launch_module(module, params, confirm=self._confirm_run, dry_run=dry_run)
+        if record is None:
+            self._log(f"{module.id}: cancelled at the risk prompt")
+            return
+        verb = "launched" if record.executed else "dry-run"
+        self._log(f"{verb} {module.id}: {' '.join(record.argv) or '(no command)'} -> {record.note}")
+        if record.executed:
+            self.status.configure(text=f"{module.name}: {record.note}")
+
+    def _ask_params(self, module: mf.Module) -> dict[str, str] | None:
+        """Collect the parameters a module needs, or None when cancelled.
+
+        chkdsk, dism, clamav and friends cannot be launched without one, so the
+        launcher asks instead of handing them to the runner to refuse.
+        """
+        if not module.params:
+            return {}
+        from tkinter import simpledialog
+
+        values: dict[str, str] = {}
+        for name in module.params:
+            answer = simpledialog.askstring(
+                f"{module.name}: {name}",
+                f"Value for '{name}' ({module.id}):",
+                parent=self.root,
+            )
+            if answer is None:
+                return None
+            values[name] = answer.strip()
+        return values
+
+    def _confirm_run(self, module: mf.Module, argv: list[str]) -> bool:
+        """Yes/no before anything that is not a read-only low-risk tool."""
+        from tkinter import messagebox
+
+        command = " ".join(argv) or "(no command)"
+        warning = (
+            "This tool can destroy data if it is pointed at the wrong volume."
+            if (module.risk or "").lower() == "high"
+            else "This is not a read-only scan - check the command before it runs."
+        )
+        return messagebox.askyesno(
+            f"Run {module.name}?",
+            f"Risk: {module.risk}\nCommand: {command}\n\n{warning}\n\nRun it now?",
+            parent=self.root,
+        )
 
     def verify_payloads(self) -> None:
         tally: dict[str, int] = {}

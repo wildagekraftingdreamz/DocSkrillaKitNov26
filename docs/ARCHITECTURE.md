@@ -108,7 +108,10 @@ technician must be able to run `testdisk` on purpose.
 ## 5. Safety model
 
 1. Diagnostics are read-only.
-2. `run` is a dry-run unless `--execute`.
+2. `run` is a dry-run unless `--execute`. The launcher is the deliberate
+   exception: a click on Run executes, and anything above `risk: low` has to be
+   confirmed first with its command shown, because there is no `--execute` to
+   type on the rescue media.
 3. Payload modules need a present, checksum-matching payload. Unpinned payloads
    require `--allow-unverified`; mismatches are always refused.
 4. Placeholders must be supplied — a missing `{drive}` aborts instead of running
