@@ -11,6 +11,27 @@ from docskrilla import platform_info
 from docskrilla import runner
 
 
+def _module(**overrides) -> mf.Module:
+    """A synthetic module that supports the *current* platform.
+
+    The earlier version of this suite drove real catalogue entries (chkdsk,
+    testdisk) whose platform lists are Windows/Linux-only, so the tests failed
+    on any other OS before reaching the behaviour they were checking.
+    """
+    data = {
+        "id": "probe-demo",
+        "name": "Probe demo",
+        "category": "utilities",
+        "description": "synthetic module for runner tests",
+        "kind": "builtin",
+        "platforms": [platform_info.os_family()],
+        "params": ["target"],
+        "run": {"default": ["probe", "{target}"]},
+    }
+    data.update(overrides)
+    return mf.Module.from_dict(data)
+
+
 class RunnerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.manifest = mf.load_manifest()
@@ -22,49 +43,38 @@ class RunnerTest(unittest.TestCase):
             self.assertFalse(record.executed)
             self.assertIsNone(record.exit_code)
             self.assertIn("dry-run", record.note)
+            self.assertEqual(record.argv, ["python", "--version"])
             self.assertTrue(list((Path(tmp) / "work" / "runs").glob("*.json")))
 
     def test_unsupported_platform_is_refused(self) -> None:
-        module = self.manifest.get("chkdsk")
+        module = _module(platforms=["plan9"])
         with tempfile.TemporaryDirectory() as tmp:
-            record = runner.run_module(module, params={"drive": "D:"}, root=Path(tmp))
-            if platform_info.os_family() != "windows":
-                self.assertIn("does not support platform", record.note)
-            else:
-                self.assertIn("dry-run", record.note)
-                self.assertEqual(record.argv, ["chkdsk", "D:", "/scan"])
+            record = runner.run_module(module, params={"target": "x"}, root=Path(tmp))
+            self.assertIn("does not support platform", record.note)
+            self.assertFalse(record.executed)
 
     def test_missing_parameter_blocks_the_run(self) -> None:
-        module = self.manifest.get("chkdsk")
+        module = _module()
         with tempfile.TemporaryDirectory() as tmp:
             record = runner.run_module(module, params={}, execute=True, root=Path(tmp))
-            self.assertEqual(record.exit_code, None)
+            self.assertIsNone(record.exit_code)
             self.assertIn("missing required parameter", record.note)
 
     def test_missing_payload_blocks_execution(self) -> None:
-        module = self.manifest.get("testdisk")
+        module = _module(kind="payload", params=[], run={"default": ["probe"]},
+                         url="https://example.invalid/probe")
         with tempfile.TemporaryDirectory() as tmp:
             record = runner.run_module(module, execute=True, root=Path(tmp))
             self.assertIn("payload missing", record.note)
 
     def test_unpinned_payload_needs_explicit_opt_in(self) -> None:
-        module = mf.Module.from_dict(
-            {
-                "id": "demo",
-                "name": "Demo",
-                "category": "utilities",
-                "description": "d",
-                "kind": "payload",
-                "platforms": ["windows", "linux", "darwin"],
-                "run": {"default": ["demo"]},
-                "url": "https://example.invalid/demo",
-            }
-        )
+        module = _module(kind="payload", params=[], run={"default": ["probe"]},
+                         url="https://example.invalid/probe")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = mf.payload_dir(module.id, root)
             target.mkdir(parents=True)
-            (target / "demo.bin").write_bytes(b"payload")
+            (target / "probe.bin").write_bytes(b"payload")
             record = runner.run_module(module, execute=True, root=root)
             self.assertIn("no pinned sha256", record.note)
 
@@ -73,27 +83,24 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(len(state["actual_sha256"]), 64)
 
     def test_checksum_mismatch_is_refused(self) -> None:
-        module = mf.Module.from_dict(
-            {
-                "id": "demo2",
-                "name": "Demo 2",
-                "category": "utilities",
-                "description": "d",
-                "kind": "payload",
-                "platforms": ["windows", "linux", "darwin"],
-                "run": {"default": ["demo2"]},
-                "url": "https://example.invalid/demo2",
-                "sha256": "0" * 64,
-            }
-        )
+        module = _module(kind="payload", params=[], run={"default": ["probe"]},
+                         url="https://example.invalid/probe", sha256="0" * 64)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = mf.payload_dir(module.id, root)
             target.mkdir(parents=True)
-            (target / "demo2.bin").write_bytes(b"payload")
+            (target / "probe.bin").write_bytes(b"payload")
             self.assertEqual(runner.verify_payload(module, root)["state"], "mismatch")
             record = runner.run_module(module, execute=True, root=root)
             self.assertIn("checksum mismatch", record.note)
+
+    def test_run_records_do_not_collide(self) -> None:
+        module = _module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for _ in range(4):
+                runner.run_module(module, params={"target": "x"}, root=root)
+            self.assertEqual(len(list((root / "work" / "runs").glob("*.json"))), 4)
 
 
 if __name__ == "__main__":

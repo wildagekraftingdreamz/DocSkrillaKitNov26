@@ -49,9 +49,13 @@ jobs:
 
       - name: GUI must exit 2 with no display
         run: |
+          # GitHub runs this script with -e, so a non-zero capture would abort
+          # the step before the assertion below can inspect the exit code.
+          set +e
           set -uo pipefail
           output="$(DOCSKRILLA_HEADLESS=1 python -m docskrilla gui 2>&1)"
           code=$?
+          set -e
           echo "$output"
           if [ "$code" -ne 2 ]; then
             echo "::error::expected exit 2 from 'docskrilla gui' with no display, got $code"
@@ -70,9 +74,11 @@ jobs:
       - name: Real no-display session also exits 2 (Linux)
         if: runner.os == 'Linux'
         run: |
+          set +e
           set -uo pipefail
           output="$(env -u DISPLAY -u WAYLAND_DISPLAY python -m docskrilla gui 2>&1)"
           code=$?
+          set -e
           echo "$output"
           if [ "$code" -ne 2 ]; then
             echo "::error::expected exit 2 on a display-less runner, got $code"

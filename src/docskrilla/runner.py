@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import itertools
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import asdict, dataclass
@@ -107,9 +109,17 @@ class RunRecord:
         return asdict(self)
 
 
+_counter = itertools.count(1)
+
+
 def _stamp() -> str:
-    """Microsecond precision: two runs in the same second must not overwrite."""
-    return dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    """Unique per invocation, without relying on clock resolution.
+
+    Windows' system clock granularity is coarse enough that several runs in the
+    same millisecond can share a %f timestamp, which silently overwrote records.
+    A pid + in-process counter makes collisions impossible.
+    """
+    return f"{dt.datetime.now():%Y%m%d-%H%M%S-%f}-{os.getpid()}-{next(_counter)}"
 
 
 def _record_path(root: Path | None = None) -> Path:
