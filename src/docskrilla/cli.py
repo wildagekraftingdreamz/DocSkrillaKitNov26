@@ -70,6 +70,9 @@ def cmd_show(args) -> int:
     print(f"{module.name}  ({module.id})")
     print(f"  category : {module.category}")
     print(f"  kind     : {module.kind}   risk: {module.risk}   license: {module.license}")
+    print(f"  ships as : {module.distribution}")
+    if module.download:
+        print(f"  download : {module.download}")
     print(f"  version  : {module.version or 'n/a'}")
     print(f"  platforms: {', '.join(module.platforms)}")
     print(f"  url      : {module.url or 'n/a'}")

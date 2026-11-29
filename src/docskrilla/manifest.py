@@ -26,7 +26,11 @@ CATEGORIES = {
 KINDS = {"builtin", "payload", "image"}
 PLATFORMS = {"windows", "linux", "darwin"}
 RISK_LEVELS = {"low", "medium", "high"}
-REQUIRED_FIELDS = ("id", "name", "category", "description", "kind", "platforms")
+# bundle: the licence allows shipping it inside the image.
+# fetch:  the builder or user must download it; we may not redistribute it.
+# builtin: ships with the OS / WinPE, nothing to bundle.
+DISTRIBUTIONS = {"bundle", "fetch", "builtin"}
+REQUIRED_FIELDS = ("id", "name", "category", "description", "kind", "platforms", "distribution")
 
 
 def repo_root() -> Path:
@@ -53,9 +57,12 @@ class Module:
     run: dict = field(default_factory=dict)
     params: list[str] = field(default_factory=list)
     url: str = ""
+    download: str = ""
+    distribution: str = "fetch"
     license: str = ""
     version: str = ""
     sha256: str = ""
+    pin_source: str = ""
     size_mb: float | None = None
     risk: str = "low"
     tags: list[str] = field(default_factory=list)
@@ -72,7 +79,10 @@ class Module:
             run=dict(data.get("run", {}) or {}),
             params=list(data.get("params", []) or []),
             url=data.get("url", "") or "",
+            download=data.get("download", "") or "",
+            distribution=data.get("distribution", "") or "",
             license=data.get("license", "") or "",
+            pin_source=data.get("pin_source", "") or "",
             version=data.get("version", "") or "",
             sha256=(data.get("sha256", "") or "").lower(),
             size_mb=data.get("size_mb"),
@@ -183,6 +193,16 @@ def validate(data: dict) -> list[str]:
         sha = entry.get("sha256")
         if sha and (not isinstance(sha, str) or len(sha) != 64):
             errors.append(f"{where}: 'sha256' must be 64 hex characters when present")
+        distribution = entry.get("distribution")
+        if distribution not in DISTRIBUTIONS:
+            errors.append(f"{where}: 'distribution' must be one of {sorted(DISTRIBUTIONS)}")
+        elif entry.get("kind") == "builtin" and distribution != "builtin":
+            errors.append(f"{where}: builtin modules must have distribution 'builtin'")
+        elif entry.get("kind") != "builtin" and distribution == "builtin":
+            errors.append(f"{where}: only builtin modules may use distribution 'builtin'")
+        download = entry.get("download")
+        if download and not str(download).startswith(("http://", "https://")):
+            errors.append(f"{where}: 'download' must be an http(s) URL when present")
         if entry.get("risk") and entry["risk"] not in RISK_LEVELS:
             errors.append(f"{where}: unknown risk {entry['risk']!r}")
     return errors

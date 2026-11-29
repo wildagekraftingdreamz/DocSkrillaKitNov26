@@ -23,12 +23,25 @@
       "category": "diagnostics",
       "description": "Boot-time RAM stress test. The only reliable way to prove faulty memory.",
       "kind": "image",
-      "platforms": ["windows", "linux", "darwin"],
+      "platforms": [
+        "windows",
+        "linux",
+        "darwin"
+      ],
       "url": "https://www.memtest.org/",
       "license": "GPL-2.0",
       "version": "7.20",
       "risk": "low",
-      "tags": ["ram", "boot", "hardware"]
+      "tags": [
+        "ram",
+        "boot",
+        "hardware"
+      ],
+      "distribution": "bundle",
+      "download": "https://www.memtest.org/download/v7.20/mt86plus_7.20.binaries.zip",
+      "sha256": "8aa81b2ac218f4848af4c1a6cff1c1a8a6cdfa884f37c426b8185894b65f09c3",
+      "size_mb": 0.34,
+      "pin_source": "fetched 2026-11-29, hashed locally"
     },
     {
       "id": "hwinfo",
@@ -36,12 +49,23 @@
       "category": "diagnostics",
       "description": "Deep sensor and device inventory: temperatures, voltages, SMART, buses.",
       "kind": "payload",
-      "platforms": ["windows"],
-      "run": { "windows": ["HWiNFO64.exe"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "HWiNFO64.exe"
+        ]
+      },
       "url": "https://www.hwinfo.com/download/",
       "license": "Freeware (non-commercial)",
       "risk": "low",
-      "tags": ["sensors", "hardware"]
+      "tags": [
+        "sensors",
+        "hardware"
+      ],
+      "distribution": "fetch",
+      "download": ""
     },
     {
       "id": "crystaldiskinfo",
@@ -49,12 +73,23 @@
       "category": "diagnostics",
       "description": "Readable SMART health, temperature and power-on hours per drive.",
       "kind": "payload",
-      "platforms": ["windows"],
-      "run": { "windows": ["DiskInfo64.exe"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "DiskInfo64.exe"
+        ]
+      },
       "url": "https://crystalmark.info/en/software/crystaldiskinfo/",
       "license": "MIT",
       "risk": "low",
-      "tags": ["smart", "disk"]
+      "tags": [
+        "smart",
+        "disk"
+      ],
+      "distribution": "bundle",
+      "download": ""
     },
     {
       "id": "smartmontools",
@@ -62,12 +97,29 @@
       "category": "diagnostics",
       "description": "Command-line SMART interrogation and self-test scheduling.",
       "kind": "payload",
-      "platforms": ["windows", "linux"],
-      "run": { "default": ["smartctl", "--scan-open"] },
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "run": {
+        "default": [
+          "smartctl",
+          "--scan-open"
+        ]
+      },
       "url": "https://www.smartmontools.org/wiki/Download",
       "license": "GPL-2.0",
       "risk": "low",
-      "tags": ["smart", "disk", "cli"]
+      "tags": [
+        "smart",
+        "disk",
+        "cli"
+      ],
+      "distribution": "bundle",
+      "download": "https://sourceforge.net/projects/smartmontools/files/latest/download",
+      "sha256": "896337fcc253220614cf8cdbd5cf2321c5aa326a37a04160a672a281e6104c70",
+      "size_mb": 1.44,
+      "pin_source": "fetched 2026-11-29, hashed locally"
     },
     {
       "id": "sfc",
@@ -75,11 +127,23 @@
       "category": "repair",
       "description": "Repairs protected Windows system files from the component store.",
       "kind": "builtin",
-      "platforms": ["windows"],
-      "run": { "windows": ["sfc", "/scannow"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "sfc",
+          "/scannow"
+        ]
+      },
       "license": "Windows component",
       "risk": "medium",
-      "tags": ["files", "windows"]
+      "tags": [
+        "files",
+        "windows"
+      ],
+      "distribution": "builtin",
+      "download": ""
     },
     {
       "id": "dism",
@@ -87,12 +151,29 @@
       "category": "repair",
       "description": "Repairs the component store, including an offline Windows installation.",
       "kind": "builtin",
-      "platforms": ["windows"],
-      "params": ["image"],
-      "run": { "windows": ["dism", "/Image:{image}", "/Cleanup-Image", "/RestoreHealth"] },
+      "platforms": [
+        "windows"
+      ],
+      "params": [
+        "image"
+      ],
+      "run": {
+        "windows": [
+          "dism",
+          "/Image:{image}",
+          "/Cleanup-Image",
+          "/RestoreHealth"
+        ]
+      },
       "license": "Windows component",
       "risk": "medium",
-      "tags": ["files", "windows", "offline"]
+      "tags": [
+        "files",
+        "windows",
+        "offline"
+      ],
+      "distribution": "builtin",
+      "download": ""
     },
     {
       "id": "chkdsk",
@@ -100,12 +181,27 @@
       "category": "repair",
       "description": "Read-only NTFS metadata and bad-sector scan. Add /f only after imaging.",
       "kind": "builtin",
-      "platforms": ["windows"],
-      "params": ["drive"],
-      "run": { "windows": ["chkdsk", "{drive}", "/scan"] },
+      "platforms": [
+        "windows"
+      ],
+      "params": [
+        "drive"
+      ],
+      "run": {
+        "windows": [
+          "chkdsk",
+          "{drive}",
+          "/scan"
+        ]
+      },
       "license": "Windows component",
       "risk": "medium",
-      "tags": ["filesystem", "disk"]
+      "tags": [
+        "filesystem",
+        "disk"
+      ],
+      "distribution": "builtin",
+      "download": ""
     },
     {
       "id": "bootrec",
@@ -113,11 +209,23 @@
       "category": "repair",
       "description": "Rebuilds the BCD and boot sectors for an unbootable Windows install.",
       "kind": "builtin",
-      "platforms": ["windows"],
-      "run": { "windows": ["bootrec", "/rebuildbcd"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "bootrec",
+          "/rebuildbcd"
+        ]
+      },
       "license": "Windows component",
       "risk": "high",
-      "tags": ["boot", "bcd"]
+      "tags": [
+        "boot",
+        "bcd"
+      ],
+      "distribution": "builtin",
+      "download": ""
     },
     {
       "id": "bcdedit",
@@ -125,11 +233,24 @@
       "category": "repair",
       "description": "Inspect and repair boot configuration entries.",
       "kind": "builtin",
-      "platforms": ["windows"],
-      "run": { "windows": ["bcdedit", "/enum", "all"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "bcdedit",
+          "/enum",
+          "all"
+        ]
+      },
       "license": "Windows component",
       "risk": "medium",
-      "tags": ["boot", "bcd"]
+      "tags": [
+        "boot",
+        "bcd"
+      ],
+      "distribution": "builtin",
+      "download": ""
     },
     {
       "id": "reg-backup",
@@ -137,12 +258,29 @@
       "category": "repair",
       "description": "Exports critical hives to the rescue media before any registry edit.",
       "kind": "builtin",
-      "platforms": ["windows"],
-      "params": ["backup_path"],
-      "run": { "windows": ["reg", "export", "HKLM\\SYSTEM", "{backup_path}", "/y"] },
+      "platforms": [
+        "windows"
+      ],
+      "params": [
+        "backup_path"
+      ],
+      "run": {
+        "windows": [
+          "reg",
+          "export",
+          "HKLM\\SYSTEM",
+          "{backup_path}",
+          "/y"
+        ]
+      },
       "license": "Windows component",
       "risk": "low",
-      "tags": ["registry", "backup"]
+      "tags": [
+        "registry",
+        "backup"
+      ],
+      "distribution": "builtin",
+      "download": ""
     },
     {
       "id": "testdisk",
@@ -150,12 +288,27 @@
       "category": "recovery",
       "description": "Partition table and boot sector repair, undelete of lost partitions.",
       "kind": "payload",
-      "platforms": ["windows", "linux"],
-      "run": { "default": ["testdisk"] },
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "run": {
+        "default": [
+          "testdisk"
+        ]
+      },
       "url": "https://www.cgsecurity.org/wiki/TestDisk_Download",
       "license": "GPL-2.0",
       "risk": "high",
-      "tags": ["partition", "undelete"]
+      "tags": [
+        "partition",
+        "undelete"
+      ],
+      "distribution": "bundle",
+      "download": "https://www.cgsecurity.org/testdisk-7.2.win.zip",
+      "sha256": "0718a4529611e5f8b6d5fcb873279d23a0b212b18bcf72291f3b47351bfc7126",
+      "size_mb": 26.3,
+      "pin_source": "fetched 2026-11-29, hashed locally"
     },
     {
       "id": "photorec",
@@ -163,12 +316,24 @@
       "category": "recovery",
       "description": "Signature-based file carving from damaged or reformatted media.",
       "kind": "payload",
-      "platforms": ["windows", "linux"],
-      "run": { "default": ["photorec"] },
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "run": {
+        "default": [
+          "photorec"
+        ]
+      },
       "url": "https://www.cgsecurity.org/wiki/PhotoRec_Download",
       "license": "GPL-2.0",
       "risk": "medium",
-      "tags": ["carving", "files"]
+      "tags": [
+        "carving",
+        "files"
+      ],
+      "distribution": "bundle",
+      "download": ""
     },
     {
       "id": "recuva",
@@ -176,12 +341,23 @@
       "category": "recovery",
       "description": "Guided deleted-file recovery with a preview of recoverability.",
       "kind": "payload",
-      "platforms": ["windows"],
-      "run": { "windows": ["recuva.exe"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "recuva.exe"
+        ]
+      },
       "url": "https://www.ccleaner.com/recuva/download",
       "license": "Freeware (non-commercial)",
       "risk": "low",
-      "tags": ["undelete", "gui"]
+      "tags": [
+        "undelete",
+        "gui"
+      ],
+      "distribution": "fetch",
+      "download": ""
     },
     {
       "id": "ddrescue",
@@ -189,13 +365,33 @@
       "category": "recovery",
       "description": "Resilient imaging of failing drives; resume-safe mapfile. Image before you repair.",
       "kind": "payload",
-      "platforms": ["linux"],
-      "params": ["source", "image", "mapfile"],
-      "run": { "linux": ["ddrescue", "-n", "{source}", "{image}", "{mapfile}"] },
+      "platforms": [
+        "linux"
+      ],
+      "params": [
+        "source",
+        "image",
+        "mapfile"
+      ],
+      "run": {
+        "linux": [
+          "ddrescue",
+          "-n",
+          "{source}",
+          "{image}",
+          "{mapfile}"
+        ]
+      },
       "url": "https://www.gnu.org/software/ddrescue/",
       "license": "GPL-3.0",
       "risk": "medium",
-      "tags": ["imaging", "failing-disk", "cli"]
+      "tags": [
+        "imaging",
+        "failing-disk",
+        "cli"
+      ],
+      "distribution": "bundle",
+      "download": ""
     },
     {
       "id": "clonezilla",
@@ -203,11 +399,20 @@
       "category": "storage",
       "description": "Bare-metal disk and partition imaging / cloning, offline.",
       "kind": "image",
-      "platforms": ["windows", "linux"],
+      "platforms": [
+        "windows",
+        "linux"
+      ],
       "url": "https://clonezilla.org/downloads.php",
       "license": "GPL-2.0",
       "risk": "medium",
-      "tags": ["image", "clone", "boot"]
+      "tags": [
+        "image",
+        "clone",
+        "boot"
+      ],
+      "distribution": "bundle",
+      "download": ""
     },
     {
       "id": "gparted",
@@ -215,11 +420,20 @@
       "category": "storage",
       "description": "Partition resizing and filesystem repair for ext, NTFS and FAT.",
       "kind": "image",
-      "platforms": ["windows", "linux"],
+      "platforms": [
+        "windows",
+        "linux"
+      ],
       "url": "https://gparted.org/download.php",
       "license": "GPL-2.0",
       "risk": "high",
-      "tags": ["partition", "resize", "boot"]
+      "tags": [
+        "partition",
+        "resize",
+        "boot"
+      ],
+      "distribution": "bundle",
+      "download": ""
     },
     {
       "id": "diskpart",
@@ -227,11 +441,22 @@
       "category": "storage",
       "description": "Scriptable partition and volume management from Windows PE.",
       "kind": "builtin",
-      "platforms": ["windows"],
-      "run": { "windows": ["diskpart"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "diskpart"
+        ]
+      },
       "license": "Windows component",
       "risk": "high",
-      "tags": ["partition", "cli"]
+      "tags": [
+        "partition",
+        "cli"
+      ],
+      "distribution": "builtin",
+      "download": ""
     },
     {
       "id": "clamav",
@@ -239,13 +464,30 @@
       "category": "security",
       "description": "Offline signature scan of an unmounted Windows or data volume.",
       "kind": "payload",
-      "platforms": ["windows", "linux"],
-      "params": ["target"],
-      "run": { "default": ["clamscan", "-r", "--bell", "{target}"] },
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "params": [
+        "target"
+      ],
+      "run": {
+        "default": [
+          "clamscan",
+          "-r",
+          "--bell",
+          "{target}"
+        ]
+      },
       "url": "https://www.clamav.net/downloads",
       "license": "GPL-2.0",
       "risk": "low",
-      "tags": ["malware", "scan"]
+      "tags": [
+        "malware",
+        "scan"
+      ],
+      "distribution": "bundle",
+      "download": ""
     },
     {
       "id": "defender-offline",
@@ -253,12 +495,23 @@
       "category": "security",
       "description": "Boot-time rootkit and bootkit scan using Microsoft's offline engine.",
       "kind": "payload",
-      "platforms": ["windows"],
-      "run": { "windows": ["MsMpEng.exe"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "MsMpEng.exe"
+        ]
+      },
       "url": "https://learn.microsoft.com/microsoft-365/security/defender/windows-defender-offline",
       "license": "Microsoft EULA",
       "risk": "low",
-      "tags": ["malware", "rootkit"]
+      "tags": [
+        "malware",
+        "rootkit"
+      ],
+      "distribution": "fetch",
+      "download": ""
     },
     {
       "id": "autoruns",
@@ -266,12 +519,26 @@
       "category": "security",
       "description": "Every autostart location in one list, with VirusTotal lookup.",
       "kind": "payload",
-      "platforms": ["windows"],
-      "run": { "windows": ["Autoruns64.exe"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "Autoruns64.exe"
+        ]
+      },
       "url": "https://learn.microsoft.com/sysinternals/downloads/autoruns",
       "license": "Sysinternals EULA",
       "risk": "medium",
-      "tags": ["autorun", "persistence"]
+      "tags": [
+        "autorun",
+        "persistence"
+      ],
+      "distribution": "fetch",
+      "download": "https://download.sysinternals.com/files/Autoruns.zip",
+      "sha256": "7b3a8eed819f732a3e4c134aecaeaebb8d643a46490ccddb82cc8a1a745c4cf7",
+      "size_mb": 3.04,
+      "pin_source": "fetched 2026-11-29, hashed locally"
     },
     {
       "id": "veracrypt",
@@ -279,12 +546,31 @@
       "category": "security",
       "description": "AES/Serpent/TwoFish encrypted containers and full-disk volumes.",
       "kind": "payload",
-      "platforms": ["windows", "linux", "darwin"],
-      "run": { "windows": ["VeraCrypt.exe"], "linux": ["veracrypt"], "darwin": ["VeraCrypt.app"] },
+      "platforms": [
+        "windows",
+        "linux",
+        "darwin"
+      ],
+      "run": {
+        "windows": [
+          "VeraCrypt.exe"
+        ],
+        "linux": [
+          "veracrypt"
+        ],
+        "darwin": [
+          "VeraCrypt.app"
+        ]
+      },
       "url": "https://www.veracrypt.fr/en/Downloads.html",
       "license": "Apache-2.0",
       "risk": "low",
-      "tags": ["encryption", "container"]
+      "tags": [
+        "encryption",
+        "container"
+      ],
+      "distribution": "bundle",
+      "download": ""
     },
     {
       "id": "bitlocker",
@@ -292,12 +578,27 @@
       "category": "security",
       "description": "Unlock, suspend or escrow-recover BitLocker volumes from PE.",
       "kind": "builtin",
-      "platforms": ["windows"],
-      "params": ["drive"],
-      "run": { "windows": ["manage-bde", "-status", "{drive}"] },
+      "platforms": [
+        "windows"
+      ],
+      "params": [
+        "drive"
+      ],
+      "run": {
+        "windows": [
+          "manage-bde",
+          "-status",
+          "{drive}"
+        ]
+      },
       "license": "Windows component",
       "risk": "medium",
-      "tags": ["encryption", "bitlocker"]
+      "tags": [
+        "encryption",
+        "bitlocker"
+      ],
+      "distribution": "builtin",
+      "download": ""
     },
     {
       "id": "nmap",
@@ -305,12 +606,30 @@
       "category": "network",
       "description": "Port and service discovery to verify a machine is not exposing anything.",
       "kind": "payload",
-      "platforms": ["windows", "linux", "darwin"],
-      "run": { "default": ["nmap", "-T4", "-F"] },
+      "platforms": [
+        "windows",
+        "linux",
+        "darwin"
+      ],
+      "run": {
+        "default": [
+          "nmap",
+          "-T4",
+          "-F"
+        ]
+      },
       "url": "https://nmap.org/download.html",
       "license": "GPL-2.0 (NPSL for the Windows build)",
       "risk": "medium",
-      "tags": ["network", "ports"]
+      "tags": [
+        "network",
+        "ports"
+      ],
+      "distribution": "fetch",
+      "download": "https://nmap.org/dist/nmap-7.95-setup.exe",
+      "sha256": "c59b51d15b5965f27db4c5bbd21793ad6b492c8c751836ba8bd43829d791146e",
+      "size_mb": 32.39,
+      "pin_source": "fetched 2026-11-29, hashed locally"
     },
     {
       "id": "ventoy",
@@ -318,12 +637,30 @@
       "category": "utilities",
       "description": "Multi-boot USB builder: drop ISOs on the stick, no reflash needed.",
       "kind": "payload",
-      "platforms": ["windows", "linux"],
-      "run": { "windows": ["Ventoy2Disk.exe"], "linux": ["Ventoy2Disk.sh"] },
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "run": {
+        "windows": [
+          "Ventoy2Disk.exe"
+        ],
+        "linux": [
+          "Ventoy2Disk.sh"
+        ]
+      },
       "url": "https://www.ventoy.net/en/download.html",
       "license": "GPL-3.0",
       "risk": "high",
-      "tags": ["usb", "multiboot"]
+      "tags": [
+        "usb",
+        "multiboot"
+      ],
+      "distribution": "bundle",
+      "download": "https://sourceforge.net/projects/ventoy/files/latest/download",
+      "sha256": "082c478e8c432e1ac653899fcf50e3a4077a2851bc6112b5ddd30545962164a9",
+      "size_mb": 15.91,
+      "pin_source": "fetched 2026-11-29, hashed locally"
     },
     {
       "id": "powershell",
@@ -331,11 +668,24 @@
       "category": "utilities",
       "description": "Full scripting shell for advanced repair work; toolkit scripts are signed.",
       "kind": "builtin",
-      "platforms": ["windows"],
-      "run": { "windows": ["powershell", "-NoLogo", "-NoExit"] },
+      "platforms": [
+        "windows"
+      ],
+      "run": {
+        "windows": [
+          "powershell",
+          "-NoLogo",
+          "-NoExit"
+        ]
+      },
       "license": "Windows component",
       "risk": "low",
-      "tags": ["shell", "scripting"]
+      "tags": [
+        "shell",
+        "scripting"
+      ],
+      "distribution": "builtin",
+      "download": ""
     },
     {
       "id": "python",
@@ -343,11 +693,25 @@
       "category": "utilities",
       "description": "Embedded interpreter that runs the DocSkrillaKit engine and its scripts.",
       "kind": "builtin",
-      "platforms": ["windows", "linux", "darwin"],
-      "run": { "default": ["python", "--version"] },
+      "platforms": [
+        "windows",
+        "linux",
+        "darwin"
+      ],
+      "run": {
+        "default": [
+          "python",
+          "--version"
+        ]
+      },
       "license": "PSF-2.0",
       "risk": "low",
-      "tags": ["runtime", "scripting"]
+      "tags": [
+        "runtime",
+        "scripting"
+      ],
+      "distribution": "builtin",
+      "download": ""
     }
   ]
 }

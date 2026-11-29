@@ -51,16 +51,25 @@ def download(url: str, target: Path) -> tuple[int, str]:
     digest = hashlib.sha256()
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(target.suffix + ".part")
-    with urllib.request.urlopen(request, timeout=60) as response, open(tmp, "wb") as handle:
-        while True:
-            chunk = response.read(1024 * 512)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_BYTES:
-                raise ValueError(f"payload exceeds the {MAX_BYTES // (1024**3)} GiB cap")
-            digest.update(chunk)
-            handle.write(chunk)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        # A download *page* is not a payload. Refuse it rather than hashing HTML
+        # into the manifest as if it were a binary.
+        content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if content_type in {"text/html", "application/xhtml+xml"}:
+            raise ValueError(
+                f"serves {content_type}, which is a download page, not a binary; "
+                "put a direct file URL in the module's 'download' field"
+            )
+        with open(tmp, "wb") as handle:
+            while True:
+                chunk = response.read(1024 * 512)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_BYTES:
+                    raise ValueError(f"payload exceeds the {MAX_BYTES // (1024**3)} GiB cap")
+                digest.update(chunk)
+                handle.write(chunk)
     tmp.replace(target)
     return total, digest.hexdigest()
 
@@ -97,7 +106,8 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if module.kind == "image" and not (args.include_images or args.check):
             continue
-        if not module.url:
+        url = module.download or module.url
+        if not url:
             print(f"skip   {module.id}: no url in the manifest")
             continue
         target_dir = mf.payload_dir(module.id)
@@ -123,10 +133,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"present {module.id} ({existing[0].name}); use --force to refresh")
             continue
 
-        target = target_dir / filename_for(module.url)
-        print(f"fetch  {module.id} <- {module.url}")
+        target = target_dir / filename_for(url)
+        print(f"fetch  {module.id} [{module.distribution}] <- {url}")
         try:
-            size, digest = download(module.url, target)
+            size, digest = download(url, target)
         except (urllib.error.URLError, OSError, ValueError) as exc:
             print(f"  FAILED: {exc}", file=sys.stderr)
             failures += 1
@@ -134,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
 
         provenance = {
             "module": module.id,
-            "url": module.url,
+            "distribution": module.distribution,
+            "url": url,
             "file": target.name,
             "bytes": size,
             "sha256": digest,

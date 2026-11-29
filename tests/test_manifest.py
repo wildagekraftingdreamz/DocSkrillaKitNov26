@@ -17,6 +17,26 @@ class BundledManifestTest(unittest.TestCase):
         data = json.loads(mf.default_manifest_path().read_text(encoding="utf-8"))
         self.assertEqual(mf.validate(data), [])
 
+    def test_licence_based_distribution_is_consistent(self) -> None:
+        for module in self.manifest.modules:
+            self.assertIn(module.distribution, mf.DISTRIBUTIONS, module.id)
+            if module.kind == "builtin":
+                self.assertEqual(module.distribution, "builtin", module.id)
+            else:
+                # freeware / EULA tools must never be marked redistributable
+                licence = module.license.lower()
+                restrictive = any(
+                    tag in licence for tag in ("freeware", "eula", "npsl")
+                )
+                if restrictive:
+                    self.assertEqual(module.distribution, "fetch", module.id)
+
+    def test_pinned_modules_have_direct_downloads(self) -> None:
+        for module in self.manifest.modules:
+            if module.sha256:
+                self.assertTrue(module.download.startswith("https://"), module.id)
+                self.assertEqual(len(module.sha256), 64, module.id)
+
     def test_every_category_has_at_least_one_module(self) -> None:
         present = set(self.manifest.categories_present())
         self.assertEqual(present, set(mf.CATEGORIES))
@@ -64,6 +84,7 @@ class ValidationTest(unittest.TestCase):
                     "description": "d",
                     "kind": "builtin",
                     "platforms": ["windows"],
+                    "distribution": "builtin",
                     "run": {"windows": ["cmd"]},
                 }
             ],
@@ -91,6 +112,24 @@ class ValidationTest(unittest.TestCase):
         data = self._base()
         data["modules"][0]["category"] = "magic"
         self.assertTrue(any("category" in e for e in mf.validate(data)))
+
+    def test_missing_distribution_rejected(self) -> None:
+        data = self._base()
+        del data["modules"][0]["distribution"]
+        self.assertTrue(any("distribution" in e for e in mf.validate(data)))
+
+    def test_builtin_must_use_builtin_distribution(self) -> None:
+        data = self._base()
+        data["modules"][0]["distribution"] = "bundle"
+        self.assertTrue(any("distribution 'builtin'" in e for e in mf.validate(data)))
+
+    def test_payload_may_not_claim_builtin_distribution(self) -> None:
+        data = self._base()
+        data["modules"][0].update(
+            {"kind": "payload", "platforms": ["windows"], "run": {"windows": ["x"]}}
+        )
+        data["modules"][0]["distribution"] = "builtin"
+        self.assertTrue(any("only builtin modules" in e for e in mf.validate(data)))
 
     def test_empty_modules_rejected(self) -> None:
         data = self._base()
