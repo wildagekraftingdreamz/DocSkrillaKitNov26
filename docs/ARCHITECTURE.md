@@ -7,7 +7,7 @@
 │  Boot layer        WinPE 11 amd64            Debian live amd64    │
 │                    (wpeinit → startnet.cmd)  (GRUB → systemd)     │
 ├──────────────────────────────────────────────────────────────────┤
-│  Runtime layer     embedded Python 3.12 + Tk        system Python │
+│  Runtime layer     embedded Python 3.13 + Tk        system Python │
 ├──────────────────────────────────────────────────────────────────┤
 │  Engine            diagnostics · manifest · runner · report       │
 │  (src/docskrilla)  platform_info · cli · gui                      │
@@ -44,8 +44,9 @@ Shipping both and sharing the engine is the only honest way to cover the matrix.
   raises is downgraded to `skip` with the exception text: a broken probe never
   aborts a scan.
 * `manifest` — validates and loads the catalogue. Validation is structural:
-  kebab-case unique ids, known category/kind/platform, `sha256` length, and
-  `run` required for `builtin` modules.
+  kebab-case unique ids, known category/kind/platform, `sha256` length,
+  `distribution` present and consistent with `kind`, and `run` required for
+  `builtin` modules.
 * `runner` — resolves `run[platform]` (falling back to `run.default`), substitutes
   `{param}` placeholders, gates on payload presence/checksum, writes a JSON run
   record per invocation and streams child output to `work/logs/`.
@@ -64,6 +65,7 @@ Shipping both and sharing the engine is the only honest way to cover the matrix.
   "name": "CHKDSK surface scan",
   "category": "repair",
   "kind": "builtin",
+  "distribution": "builtin",
   "platforms": ["windows"],
   "params": ["drive"],
   "run": { "windows": ["chkdsk", "{drive}", "/scan"] },
@@ -77,6 +79,28 @@ Shipping both and sharing the engine is the only honest way to cover the matrix.
   the resolved payload path so the on-disk copy always wins over `PATH`.
 * `kind: image` — a bootable ISO/IMG entry (MemTest86+, Clonezilla, GParted);
   launched via the boot menu, not from the shell, so it has no `run` mapping.
+
+### Distribution, download and pins
+
+* `distribution` — what we may do with the tool, driven by its licence:
+  * `bundle` — permissive (GPL, MIT, Apache-2.0): may be shipped inside the image.
+  * `fetch` — freeware, Sysinternals EULA, NPSL, Windows components: the builder
+    downloads it and the project never redistributes it.
+  * `builtin` — already on the media; nothing to fetch.
+  The validator enforces the pairing: a `builtin` module cannot claim `bundle`, and
+  a payload cannot claim `builtin`. Redistributing a `fetch` tool in a paid image
+  needs a commercial licence first (`docs/SECURITY.md`, ROADMAP Phase 0).
+* `download` — the **direct file** URL used by the fetcher. `url` stays the
+  human-facing landing page. The fetcher refuses a response whose content type is
+  `text/html`, so a download page can never be hashed as if it were a binary.
+* `version` — the release the `download` URL points at.
+* `sha256` + `pin_source` — the digest the downloaded file must produce, and how
+  that digest was established. Anything carrying a `sha256` must use a
+  **version-pinned** URL: `.../latest/download` re-points on every upstream
+  release, which would silently invalidate the pin.
+* Archive payloads (`zip`, `msi`, `iso`, …) cannot be executed directly: `verify`
+  reports them as `archived` and `runner` refuses them with an actionable note
+  until extraction (or a declared entrypoint) exists.
 
 `risk` drives UI treatment only; it never silently blocks a tool, because a
 technician must be able to run `testdisk` on purpose.

@@ -17,6 +17,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -40,18 +41,42 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+# ".../smartmontools-7.5.win32-setup.exe/download" ends in a verb, not a file.
+GENERIC_SEGMENTS = {"download", "file", "files", "latest", "get"}
+
+
 def filename_for(url: str) -> str:
+    """The file name a URL implies, or '' when it only ends in a generic verb."""
     name = Path(urllib.parse.urlparse(url).path).name
-    return name or "payload.bin"
+    if not name or name.lower() in GENERIC_SEGMENTS or "." not in name:
+        return ""
+    return name
 
 
-def download(url: str, target: Path) -> tuple[int, str]:
+def disposition_name(response) -> str:
+    header = response.headers.get("Content-Disposition") or ""
+    match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', header, re.IGNORECASE)
+    if not match:
+        return ""
+    return filename_for(match.group(1)) or Path(match.group(1)).name
+
+
+def download(url: str, directory: Path) -> tuple[Path, int, str]:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     total = 0
     digest = hashlib.sha256()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(target.suffix + ".part")
+    directory.mkdir(parents=True, exist_ok=True)
     with urllib.request.urlopen(request, timeout=60) as response:
+        # The redirect target (or Content-Disposition) carries the real file
+        # name; the manifest URL usually ends in "/download".
+        name = (
+            filename_for(response.geturl())
+            or disposition_name(response)
+            or filename_for(url)
+            or "payload.bin"
+        )
+        target = directory / name
+        tmp = target.with_suffix(target.suffix + ".part")
         # A download *page* is not a payload. Refuse it rather than hashing HTML
         # into the manifest as if it were a binary.
         content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -71,7 +96,7 @@ def download(url: str, target: Path) -> tuple[int, str]:
                 digest.update(chunk)
                 handle.write(chunk)
     tmp.replace(target)
-    return total, digest.hexdigest()
+    return target, total, digest.hexdigest()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -133,10 +158,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"present {module.id} ({existing[0].name}); use --force to refresh")
             continue
 
-        target = target_dir / filename_for(url)
         print(f"fetch  {module.id} [{module.distribution}] <- {url}")
         try:
-            size, digest = download(url, target)
+            target, size, digest = download(url, target_dir)
         except (urllib.error.URLError, OSError, ValueError) as exc:
             print(f"  FAILED: {exc}", file=sys.stderr)
             failures += 1

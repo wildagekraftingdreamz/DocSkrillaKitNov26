@@ -116,10 +116,11 @@
         "cli"
       ],
       "distribution": "bundle",
-      "download": "https://sourceforge.net/projects/smartmontools/files/latest/download",
+      "download": "https://sourceforge.net/projects/smartmontools/files/smartmontools/7.5/smartmontools-7.5.win32-setup.exe/download",
       "sha256": "896337fcc253220614cf8cdbd5cf2321c5aa326a37a04160a672a281e6104c70",
       "size_mb": 1.44,
-      "pin_source": "fetched 2026-11-29, hashed locally"
+      "pin_source": "version-pinned URL, sha256 re-verified 2026-11-29",
+      "version": "7.5"
     },
     {
       "id": "sfc",
@@ -657,10 +658,11 @@
         "multiboot"
       ],
       "distribution": "bundle",
-      "download": "https://sourceforge.net/projects/ventoy/files/latest/download",
+      "download": "https://sourceforge.net/projects/ventoy/files/v1.1.18/ventoy-1.1.18-windows.zip/download",
       "sha256": "082c478e8c432e1ac653899fcf50e3a4077a2851bc6112b5ddd30545962164a9",
       "size_mb": 15.91,
-      "pin_source": "fetched 2026-11-29, hashed locally"
+      "pin_source": "version-pinned URL, sha256 re-verified 2026-11-29",
+      "version": "1.1.18"
     },
     {
       "id": "powershell",

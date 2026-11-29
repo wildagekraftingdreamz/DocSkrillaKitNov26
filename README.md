@@ -13,7 +13,10 @@ DocSkrillaKit is organised like a small operating system for repair work:
   writes reports. It runs on the media *and* on a normal desktop for triage.
 * **Catalogue** (`manifest/tools.json`) — every tool, its licence, its command
   line and its checksum, as data. Adding a tool is a pull request to JSON, not a
-  code change.
+  code change. Each entry also states whether the tool may ship inside the image
+  (`distribution: bundle`) or must be downloaded by the builder
+  (`distribution: fetch`), which direct URL to download from, and the `sha256`
+  that URL has to produce.
 * **Launcher** — a guided mode for non-technical users and an advanced mode with
   full tool access.
 
@@ -65,7 +68,8 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 powershell -ExecutionPolicy Bypass -File scripts\build-winpe.ps1
 # -> dist\DocSkrillaKit.iso
 
-# 2. Tool payloads, checksum-verified
+# 2. Tool payloads, checksum-verified from each module's direct 'download' URL
+#    (an HTML download page is refused, never hashed as a payload)
 python scripts\fetch-modules.py --all
 
 # 3. Write to a USB stick (DESTRUCTIVE - pick the right disk number)
