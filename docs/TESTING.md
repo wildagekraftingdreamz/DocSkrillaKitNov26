@@ -103,15 +103,22 @@ through to PXE.
 * **UEFI without a keypress stops** on that build: the prompt times out and the
   firmware falls through to PXE (`BdsDxe: failed to start Boot0001 … Time out`).
   Passing one keypress to the VM was enough to boot normally.
-* **The `efisys_noprompt.bin` build `377ae706…` (555.8 MB) has not been booted
-  unattended yet.** Its build succeeds and it differs from the tested image only
-  in the UEFI loader, but "boots with no input" is still an open claim — the run
-  that would have settled it was stopped on request.
+* **UEFI with no input at all now works** on build `377ae706…` (555.8 MB,
+  `efisys_noprompt.bin`):
+
+  ```
+  python scripts/qemu-boot.py uefi 330 --no-keypress
+  keypress injection disabled: the boot must proceed on its own
+  ```
+
+  The firmware goes straight to `BdsDxe: loading Boot0001 "UEFI QEMU DVD-ROM
+  QM00003"` / `BdsDxe: starting Boot0001 …` (frames `01-t004` … `03-t030`) — no
+  "Press any key", no `Time out`, no PXE — and DocSkrillaKit is up at t+150 s
+  with byte-identical frames at t+210 s and t+270 s (35,576 B each). QEMU exited
+  with code 0. Frames: `work\boot\uefi\`.
 
 ## Still unproven
 
-* **Unattended UEFI boot** on the `efisys_noprompt.bin` image — see above; the
-  build is in place, the no-keypress boot has not been run to completion.
 * **Secure Boot.** The image is unsigned; real hardware with Secure Boot on will
   refuse it until it is signed via the Microsoft UEFI CA or Secure Boot is
   disabled (`docs/SECURITY.md`).
