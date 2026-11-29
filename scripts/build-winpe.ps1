@@ -42,17 +42,18 @@ function Assert-Admin {
 }
 
 function Find-AdkTools {
+    # copype.cmd ships with the WinPE add-on, under "Windows Preinstallation
+    # Environment" - not under "Deployment Tools", where this used to look.
     $roots = @(
-        "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools",
-        "$env:ProgramFiles\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools"
+        "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit",
+        "$env:ProgramFiles\Windows Kits\10\Assessment and Deployment Kit"
     )
     foreach ($root in $roots) {
         if (-not (Test-Path $root)) { continue }
         $copype = Get-ChildItem -Path $root -Filter 'copype.cmd' -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match $Arch } | Select-Object -First 1
+            Select-Object -First 1
         if ($copype) {
-            $peAddon = Join-Path (Split-Path (Split-Path $root -Parent) -Parent) 'Assessment and Deployment Kit\Windows Preinstallation Environment'
-            return @{ Tools = $copype.DirectoryName; PeAddon = $peAddon }
+            return @{ Tools = $copype.DirectoryName; PeAddon = $copype.DirectoryName }
         }
     }
     throw 'Windows ADK deployment tools not found. Install the Windows ADK plus the "Windows PE add-on" and re-run.'
@@ -67,14 +68,31 @@ Assert-Admin
 $adk = Find-AdkTools
 Write-Host "  ADK tools : $($adk.Tools)"
 
+# copype/MakeWinPEMedia read %WinPERoot% and %OSCDImgRoot%, which only the ADK's
+# DandISetEnv.bat sets. A plain elevated PowerShell has neither, so copype would
+# report "processor architecture was not found" for every architecture.
+$adkDeploy = Join-Path (Split-Path $adk.PeAddon -Parent) 'Deployment Tools'
+$env:WinPERoot = $adk.PeAddon
+$env:OSCDImgRoot = Join-Path $adkDeploy "$Arch\Oscdimg"
+$env:PATH = "$env:PATH;$env:OSCDImgRoot"
+if (-not (Test-Path $env:OSCDImgRoot)) {
+    throw "oscdimg not found at $env:OSCDImgRoot - is the ADK Deployment Tools feature installed?"
+}
+
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
+# Run the ADK's own environment script first: copype needs DISMRoot as well as
+# WinPERoot/OSCDImgRoot, and replicating its variable list by hand just breaks
+# again on the next ADK release.
+$adkEnv = Join-Path $adkDeploy 'DandISetEnv.bat'
+if (-not (Test-Path $adkEnv)) { throw "ADK environment script not found: $adkEnv" }
+
 Push-Location $adk.Tools
 try {
     Write-Host '  copying WinPE base image...'
-    & .\copype.cmd $Arch $media | Out-Host
+    & cmd.exe /c "call `"$adkEnv`" >nul && copype.cmd $Arch `"$media`"" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "copype failed with exit code $LASTEXITCODE" }
 }
 finally {
@@ -112,8 +130,11 @@ try {
     }
 
     # WinPE already ships WinPE-PowerShell; add the scripting stack the toolkit needs.
-    foreach ($package in @('WinPE-PowerShell', 'WinPE-Scripting', 'WinPE-WMI', 'WinPE-NetFx', 'WinPE-DismCmdlets')) {
-        & dism.exe /Image:$mount /Add-Package /PackagePath:"$($adk.PeAddon)\Windows Preinstallation Environment\$Arch\WinPE_OCs\$package.cab" /Quiet /NoRestart | Out-Null
+    # Order matters: WinPE-PowerShell needs NetFx first, and DismCmdlets needs
+    # PowerShell. The old order added PowerShell first and dism rejected both it
+    # and DismCmdlets with 0x800F081E (not applicable).
+    foreach ($package in @('WinPE-NetFx', 'WinPE-WMI', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-DismCmdlets')) {
+        & dism.exe /Image:$mount /Add-Package /PackagePath:"$($adk.PeAddon)\$Arch\WinPE_OCs\$package.cab" /Quiet /NoRestart | Out-Null
         if ($LASTEXITCODE -ne 0) { Write-Warning "optional package $package not added (exit $LASTEXITCODE)" }
     }
 
@@ -154,7 +175,7 @@ $iso = Join-Path $OutDir 'DocSkrillaKit.iso'
 Write-Host '  building ISO...'
 Push-Location $adk.Tools
 try {
-    & .\MakeWinPEMedia.cmd /ISO $media $iso | Out-Host
+    & cmd.exe /c "call `"$adkEnv`" >nul && MakeWinPEMedia.cmd /ISO `"$media`" `"$iso`"" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "MakeWinPEMedia failed with exit code $LASTEXITCODE" }
 }
 finally {
