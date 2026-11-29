@@ -53,6 +53,26 @@ def extract_zip(archive: Path, dest: Path) -> int:
     return written
 
 
+def verify_source(module: mf.Module, source: Path) -> list[str]:
+    """Check the payload files against the module's pinned sha256.
+
+    The filename is deliberately not used to pick the candidate: SourceForge
+    download links end in /download and say nothing about the extension, so the
+    old rule (compare the URL's suffix with the file's and only then complain)
+    skipped exactly those payloads and never verified them.
+    """
+    if not module.sha256:
+        return []
+    candidates = [p for p in sorted(source.iterdir()) if p.is_file() and not p.name.startswith(".")]
+    if not candidates:
+        return [f"{module.id}: no payload file to verify in {source}"]
+    digests = {path.name: sha256_file(path) for path in candidates}
+    if module.sha256 in digests.values():
+        return []
+    seen = ", ".join(f"{name}={digest[:12]}" for name, digest in digests.items())
+    return [f"{module.id}: no file matches the pinned sha256 ({seen})"]
+
+
 def stage_module(source: Path, dest: Path) -> tuple[int, int]:
     """Copy one payload directory, replacing zip archives with their contents."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -93,11 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         source = repo / "payloads" / module.id
         if not source.is_dir():
             continue
-        for item in source.iterdir():
-            if item.is_file() and module.sha256 and item.suffix.lower() != ".json":
-                actual = sha256_file(item)
-                if actual != module.sha256 and item.suffix.lower() == Path(module.download).suffix:
-                    problems.append(f"{module.id}: {item.name} does not match the pinned sha256")
+        problems.extend(verify_source(module, source))
         dest = dest_root / module.id
         copied, extracted = stage_module(source, dest)
         archives += extracted
