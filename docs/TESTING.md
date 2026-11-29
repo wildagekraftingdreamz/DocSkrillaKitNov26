@@ -116,6 +116,13 @@ through to PXE.
   "Press any key", no `Time out`, no PXE — and DocSkrillaKit is up at t+150 s
   with byte-identical frames at t+210 s and t+270 s (35,576 B each). QEMU exited
   with code 0. Frames: `work\boot\uefi\`.
+* **Legacy with no input at all also works** on the same build
+  (`python scripts/qemu-boot.py legacy 330 --no-keypress`): Windows boot splash
+  at t+4…30 s (frames `01-t004` … `03-t030`, 11,637 B each), animation at t+60 s,
+  then the same GUI at t+150 s and byte-identical frames at t+210 s and t+270 s
+  (28,416 B each), QEMU exit code 0. SeaBIOS never asked for a key, so the
+  `oscdimg` rebuild kept the El Torito/BIOS entry intact — it did not merely drop
+  the BIOS boot sector. Frames: `work\boot\legacy\`.
 
 ## Still unproven
 
