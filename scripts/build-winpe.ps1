@@ -135,7 +135,9 @@ try {
     # and DismCmdlets with 0x800F081E (not applicable).
     foreach ($package in @('WinPE-NetFx', 'WinPE-WMI', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-DismCmdlets')) {
         & dism.exe /Image:$mount /Add-Package /PackagePath:"$($adk.PeAddon)\$Arch\WinPE_OCs\$package.cab" /Quiet /NoRestart | Out-Null
-        if ($LASTEXITCODE -ne 0) { Write-Warning "optional package $package not added (exit $LASTEXITCODE)" }
+        $packageExit = $LASTEXITCODE
+        if ($packageExit -ne 0) { Write-Warning "optional package $package not added (exit $packageExit)" }
+        else { Write-Host "  package $package added (exit 0)" }
     }
 
     $startnet = @'
