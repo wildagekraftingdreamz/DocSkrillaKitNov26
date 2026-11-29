@@ -4,7 +4,10 @@ Uses QMP (JSON) rather than the human monitor, because the human monitor echoes
 keystrokes and hides the actual reply. Frames are pulled with screendump and
 converted from QEMU's PPM to PNG so they can be inspected as images.
 
-Usage: python scripts/qemu-boot.py legacy|uefi [seconds-to-run] [--no-keypress]
+Usage: python scripts/qemu-boot.py legacy|uefi [seconds-to-run] [--iso path] [--no-keypress]
+
+--iso defaults to dist/DocSkrillaKit.iso; pass it to test an image that was
+filed elsewhere (the built ISOs are kept in DocSkrillaIsos by hash).
 
 The --no-keypress flag sends no keys at all, which is how you prove the ISO
 boots unattended instead of waiting at "Press any key to boot from CD or DVD".
@@ -106,25 +109,35 @@ class Qmp:
 
 
 def main() -> int:
-    flags = [arg for arg in sys.argv[1:] if arg.startswith("--")]
-    positional = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
+    argv = sys.argv[1:]
+    iso = ISO
+    if "--iso" in argv:
+        at = argv.index("--iso")
+        if at + 1 >= len(argv):
+            print("--iso needs a path")
+            return 2
+        iso = pathlib.Path(argv[at + 1])
+        del argv[at : at + 2]
+    flags = [arg for arg in argv if arg.startswith("--")]
+    positional = [arg for arg in argv if not arg.startswith("--")]
     no_keypress = "--no-keypress" in flags
     unknown = set(flags) - {"--no-keypress"}
     if unknown:
         print(f"unknown flag(s): {', '.join(sorted(unknown))}")
         return 2
     if not positional:
-        print("usage: qemu-boot.py legacy|uefi [seconds] [--no-keypress]")
+        print("usage: qemu-boot.py legacy|uefi [seconds] [--iso path] [--no-keypress]")
         return 2
     mode = positional[0].lower()
     run_for = int(positional[1]) if len(positional) > 1 else 200
     if mode not in {"legacy", "uefi"}:
         print("usage: qemu-boot.py legacy|uefi [seconds]")
         return 2
-    for path, label in ((QEMU, "QEMU"), (ISO, "ISO")):
+    for path, label in ((QEMU, "QEMU"), (iso, "ISO")):
         if not path.is_file():
             print(f"{label} missing: {path}")
             return 2
+    print(f"iso      : {iso.name} ({iso.stat().st_size / (1024 * 1024):.1f} MB)")
 
     outdir = ROOT / "work" / "boot" / mode
     outdir.mkdir(parents=True, exist_ok=True)
@@ -138,7 +151,7 @@ def main() -> int:
     # thread=single: multi-threaded TCG on Windows is a known source of guest
     # hangs, which is what froze the first legacy attempt on the boot splash.
     args = [str(QEMU), "-m", "4096", "-smp", "1", "-accel", "tcg,thread=single",
-            "-cpu", "max", "-vga", "std", "-display", "none", "-cdrom", str(ISO),
+            "-cpu", "max", "-vga", "std", "-display", "none", "-cdrom", str(iso),
             "-boot", "d", "-qmp", f"tcp:127.0.0.1:{port},server,nowait"]
     if mode == "uefi":
         ovmf = ROOT / "vendor" / "qemu" / "share" / "edk2-x86_64-code.fd"

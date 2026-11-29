@@ -62,6 +62,10 @@ class Module:
     license: str = ""
     version: str = ""
     sha256: str = ""
+    # The payload's main file inside its directory, once an archive has been
+    # extracted into the media (e.g. "testdisk-7.2/testdisk_win.exe"). For an
+    # image module this is the boot image rather than an executable.
+    entrypoint: str = ""
     pin_source: str = ""
     size_mb: float | None = None
     risk: str = "low"
@@ -85,6 +89,7 @@ class Module:
             pin_source=data.get("pin_source", "") or "",
             version=data.get("version", "") or "",
             sha256=(data.get("sha256", "") or "").lower(),
+            entrypoint=(data.get("entrypoint", "") or ""),
             size_mb=data.get("size_mb"),
             risk=data.get("risk", "low"),
             tags=list(data.get("tags", []) or []),
@@ -193,6 +198,22 @@ def validate(data: dict) -> list[str]:
         sha = entry.get("sha256")
         if sha and (not isinstance(sha, str) or len(sha) != 64):
             errors.append(f"{where}: 'sha256' must be 64 hex characters when present")
+        entrypoint = entry.get("entrypoint")
+        if entrypoint is not None:
+            if not isinstance(entrypoint, str) or not entrypoint.strip():
+                errors.append(f"{where}: 'entrypoint' must be a non-empty string when present")
+            else:
+                parts = entrypoint.replace("\\", "/").split("/")
+                if (
+                    entrypoint.startswith(("/", "\\"))
+                    or ":" in entrypoint
+                    or any(part in ("", ".", "..") for part in parts)
+                ):
+                    errors.append(
+                        f"{where}: 'entrypoint' must be a relative path inside the payload directory"
+                    )
+                elif entry.get("kind") == "builtin":
+                    errors.append(f"{where}: builtin modules have no payload directory to point at")
         distribution = entry.get("distribution")
         if distribution not in DISTRIBUTIONS:
             errors.append(f"{where}: 'distribution' must be one of {sorted(DISTRIBUTIONS)}")

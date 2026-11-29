@@ -58,6 +58,14 @@ class BundledManifestTest(unittest.TestCase):
             for token in argv:
                 self.assertNotIn("{", token, f"{module.id} has an undeclared placeholder in {token}")
 
+    def test_archived_payloads_declare_an_entrypoint(self) -> None:
+        # These four ship as zip archives; without an entrypoint the extracted
+        # media would still be unable to launch them.
+        for module_id in ("testdisk", "autoruns", "ventoy"):
+            module = self.manifest.get(module_id)
+            self.assertTrue(module.entrypoint, f"{module_id} has no entrypoint")
+            self.assertFalse(module.entrypoint.startswith(("/", "\\")), module_id)
+
     def test_lookup_and_category_filter(self) -> None:
         self.assertIsNotNone(self.manifest.get("testdisk"))
         self.assertIsNone(self.manifest.get("does-not-exist"))
@@ -130,6 +138,22 @@ class ValidationTest(unittest.TestCase):
         )
         data["modules"][0]["distribution"] = "builtin"
         self.assertTrue(any("only builtin modules" in e for e in mf.validate(data)))
+
+    def test_entrypoint_must_stay_inside_the_payload_directory(self) -> None:
+        for bad in ("../escape.exe", "/abs.exe", "C:\\abs.exe", "dir//x.exe"):
+            data = self._base()
+            data["modules"][0].update(
+                {"kind": "payload", "distribution": "bundle", "entrypoint": bad,
+                 "platforms": ["windows"], "run": {"windows": ["x"]}}
+            )
+            self.assertTrue(
+                any("entrypoint" in e for e in mf.validate(data)), f"{bad} was accepted"
+            )
+
+    def test_entrypoint_rejected_on_builtin(self) -> None:
+        data = self._base()
+        data["modules"][0]["entrypoint"] = "x.exe"
+        self.assertTrue(any("builtin modules have no payload" in e for e in mf.validate(data)))
 
     def test_empty_modules_rejected(self) -> None:
         data = self._base()

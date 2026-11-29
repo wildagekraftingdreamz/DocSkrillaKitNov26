@@ -66,12 +66,37 @@ stopped at "Press any key to boot from CD or DVD" because the prompt that
 matters in UEFI lives in `efisys.bin`, not on the disc. The deletion is kept
 anyway, since it removes the BIOS-side dependency on that file.
 
+## Payloads
+
+The media ships its bundled tools **extracted**, not as archives:
+
+* `scripts/stage-payloads.py` reads the manifest, checks each payload file
+  against its pinned `sha256`, and unpacks the zips into `payloads/<id>/` in the
+  mounted `boot.wim`. The build calls it right after copying `src` and
+  `manifest`, and fails the build if a declared entrypoint is missing.
+* `boot.wim` grows by ~50 MB even though the payloads are 137 MB on disk — the
+  WIM compresses them.
+* A module may declare an `entrypoint` (`testdisk-7.2/testdisk_win.exe`,
+  `Autoruns64.exe`, `ventoy-1.1.18/Ventoy2Disk.exe`, `memtest64.efi`). When that
+  file exists the runner reports `ready` and starts it directly. Without one it
+  still reports `archived` and refuses to run, which is what the host tree does:
+  it holds the pinned archives and nothing extracted.
+
+Inspect the staged tree without booting:
+
+```
+vendor\7zip\_7z.exe l build\winpe\media\media\sources\boot.wim | Select-String payloads
+```
+
 ## Boot test
 
 ```bash
 python scripts/qemu-boot.py legacy 330      # SeaBIOS, 1024x768
 python scripts/qemu-boot.py uefi 330        # OVMF, 1280x800
 ```
+
+Both default to `dist\DocSkrillaKit.iso`; add `--iso <path>` to test an image
+that was filed elsewhere.
 
 Both run headless (`-display none`) and pull frames from the QEMU monitor over
 **QMP** — the human monitor echoes keystrokes and parses paths as expressions, so
@@ -123,6 +148,20 @@ through to PXE.
   (28,416 B each), QEMU exit code 0. SeaBIOS never asked for a key, so the
   `oscdimg` rebuild kept the El Torito/BIOS entry intact — it did not merely drop
   the BIOS boot sector. Frames: `work\boot\legacy\`.
+* **The payload build `73e27214…` (634.5 MB) boots in both modes with no input**
+  and carries the extracted tools:
+
+  ```
+  python scripts/qemu-boot.py legacy 330 --no-keypress --iso <path>
+  python scripts/qemu-boot.py uefi   330 --no-keypress --iso <path>
+  ```
+
+  Legacy: 8 frames, 11,637 B splash frames, GUI at 28,416 B from t+150 s on,
+  exit 0. UEFI: 8 frames, 11,828 B firmware hand-off frames, GUI at 35,576 B,
+  exit 0. The GUI still reports `Loaded 26 module(s) [all]` and
+  `ready - windows host, elevated`. Inside the shipped `boot.wim` the payload
+  tree has 121 entries, all four entrypoints resolve, and no `.zip` ships except
+  `python\python313.zip`. Frames: `work\boot\{legacy,uefi}-73e27214\`.
 
 ## Still unproven
 
@@ -131,6 +170,7 @@ through to PXE.
   disabled (`docs/SECURITY.md`).
 * **Real hardware**, including network drivers: the base WinPE image has no NIC
   driver for most machines, so anything network-dependent is untested.
-* **Payload modules inside the image.** Archives report `archived` and the runner
-  refuses them, so `testdisk`, `autoruns`, `ventoy` and `memtest86+` need
-  extraction before they can run from the media.
+* **The staged tools have not been executed from the media.** They are present,
+  were checksum-verified at staging time, and the runner reports them `ready`,
+  but no payload has been launched inside the booted VM yet — only the launcher
+  itself has been exercised.

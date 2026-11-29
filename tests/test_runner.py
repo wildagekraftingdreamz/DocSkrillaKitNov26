@@ -110,6 +110,37 @@ class RunnerTest(unittest.TestCase):
             self.assertIn("payload is an archive", record.note)
             self.assertIsNone(record.exit_code)
 
+    def test_extracted_entrypoint_is_ready_and_runs(self) -> None:
+        """On the media the archive is gone and only its extracted tree remains."""
+        archive = b"PK\x03\x04"
+        module = _module(kind="payload", params=[], run={"default": ["probe"]},
+                         url="https://example.invalid/probe", entrypoint="probe-1.0/probe.exe",
+                         sha256=hashlib.sha256(archive).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = mf.payload_dir(module.id, root)
+            (target / "probe-1.0").mkdir(parents=True)
+            (target / "probe-1.0" / "probe.exe").write_bytes(b"MZ")
+            self.assertEqual(runner.verify_payload(module, root)["state"], "ready")
+            record = runner.run_module(module, execute=False, root=root)
+            self.assertEqual(record.argv, [str(target / "probe-1.0" / "probe.exe")])
+            self.assertIn("dry-run", record.note)
+
+    def test_entrypoint_wins_over_a_leftover_archive(self) -> None:
+        archive = b"PK\x03\x04"
+        module = _module(kind="payload", params=[], run={"default": ["probe"]},
+                         url="https://example.invalid/probe", entrypoint="probe.exe",
+                         sha256=hashlib.sha256(archive).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = mf.payload_dir(module.id, root)
+            target.mkdir(parents=True)
+            (target / "probe.exe").write_bytes(b"MZ")
+            (target / "probe.zip").write_bytes(archive)
+            state = runner.verify_payload(module, root)
+            self.assertEqual(state["state"], "ready")
+            self.assertIn("extracted", state["detail"])
+
     def test_run_records_do_not_collide(self) -> None:
         module = _module()
         with tempfile.TemporaryDirectory() as tmp:

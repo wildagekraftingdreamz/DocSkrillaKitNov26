@@ -86,6 +86,11 @@ stops at "Press any key to boot from CD or DVD" and, in UEFI, times out into PXE
 when nobody is at the keyboard. Deleting `boot\bootfix.bin` alone does not fix
 that — the UEFI prompt is inside the loader, not on the disc.
 
+The build also stages `payloads\` into the image: `scripts/stage-payloads.py`
+verifies every file against its pinned `sha256` and unpacks the archives, so the
+media boots with `testdisk`, `autoruns`, `ventoy` and `memtest86+` already
+extracted and reported `ready` instead of shipping zips the runner refuses.
+
 Before trusting the ISO, boot it in both **UEFI** and **legacy** mode.
 `scripts/qemu-boot.py` does that headless with a portable QEMU and saves screen
 dumps; see [`docs/TESTING.md`](docs/TESTING.md) for the setup and what the

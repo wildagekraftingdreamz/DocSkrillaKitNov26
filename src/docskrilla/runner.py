@@ -55,6 +55,19 @@ def payload_path(module: mf.Module, root: Path | None = None) -> Path | None:
     return max(files, key=lambda p: p.stat().st_size)
 
 
+def entrypoint_path(module: mf.Module, root: Path | None = None) -> Path | None:
+    """The declared runnable file, once an archive has been extracted.
+
+    On the media the payload directories hold extracted trees rather than the
+    archive they were built from, so the archive checksum no longer describes
+    what is on disk; the pinned hash was verified when the tree was staged.
+    """
+    if not module.entrypoint:
+        return None
+    candidate = mf.payload_dir(module.id, root) / module.entrypoint
+    return candidate if candidate.is_file() else None
+
+
 def verify_payload(module: mf.Module, root: Path | None = None) -> dict:
     """Check payload presence and checksum. Never downloads anything."""
     if module.kind == "builtin":
@@ -67,6 +80,17 @@ def verify_payload(module: mf.Module, root: Path | None = None) -> dict:
             "kind": module.kind,
             "state": "ready" if tool else "missing",
             "detail": tool or f"{argv} not on PATH",
+        }
+    # An extracted tree may contain only directories at the top level (testdisk
+    # and ventoy both unpack into a versioned folder), so the entrypoint has to
+    # be resolved before payload_path's "a file must exist here" rule applies.
+    entry = entrypoint_path(module, root)
+    if entry is not None:
+        return {
+            "module": module.id,
+            "kind": module.kind,
+            "state": "ready",
+            "detail": f"{entry} (extracted from the pinned archive)",
         }
     path = payload_path(module, root)
     if path is None:
@@ -191,7 +215,10 @@ def run_module(
         if state["state"] == "unverified" and not allow_unverified:
             return finish(None, "payload has no pinned sha256 - rerun with --allow-unverified to execute")
         path = payload_path(module, root)
-        if path is not None:
+        entry = entrypoint_path(module, root)
+        if entry is not None:
+            argv = [str(entry), *argv[1:]]
+        elif path is not None:
             if path.suffix.lower() in ARCHIVE_SUFFIXES:
                 return finish(
                     None,

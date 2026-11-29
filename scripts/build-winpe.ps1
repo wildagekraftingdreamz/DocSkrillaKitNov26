@@ -126,6 +126,21 @@ try {
         }
     }
 
+    # Ship the bundled payloads, with zip archives already extracted: WinPE has
+    # no unzip step at boot and the runner refuses to execute an archive, so an
+    # un-staged media boots but can launch none of its tools.
+    $payloadSource = Join-Path $repo 'payloads'
+    if (Test-Path $payloadSource) {
+        $hostPython = (Get-Command python -ErrorAction SilentlyContinue).Source
+        if (-not $hostPython) { throw 'python not found on PATH - needed to stage payloads' }
+        $stager = Join-Path $repo 'scripts\stage-payloads.py'
+        & $hostPython $stager --dest (Join-Path $stage 'payloads') --manifest (Join-Path $repo 'manifest\tools.json') | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "payload staging failed with exit code $LASTEXITCODE" }
+    }
+    else {
+        Write-Warning 'payloads\ missing - the media will boot without any bundled tools.'
+    }
+
     # Bundle an embeddable Python so the launcher runs inside WinPE (no store, no installer).
     $python = Join-Path $repo 'vendor\python-embed'
     if (Test-Path $python) {

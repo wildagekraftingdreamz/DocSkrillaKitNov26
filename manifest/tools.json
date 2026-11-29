@@ -19,6 +19,7 @@
   "modules": [
     {
       "id": "memtest86plus",
+      "entrypoint": "memtest64.efi",
       "name": "MemTest86+",
       "category": "diagnostics",
       "description": "Boot-time RAM stress test. The only reliable way to prove faulty memory.",
@@ -285,6 +286,7 @@
     },
     {
       "id": "testdisk",
+      "entrypoint": "testdisk-7.2/testdisk_win.exe",
       "name": "TestDisk",
       "category": "recovery",
       "description": "Partition table and boot sector repair, undelete of lost partitions.",
@@ -516,6 +518,7 @@
     },
     {
       "id": "autoruns",
+      "entrypoint": "Autoruns64.exe",
       "name": "Sysinternals Autoruns",
       "category": "security",
       "description": "Every autostart location in one list, with VirusTotal lookup.",
@@ -634,6 +637,7 @@
     },
     {
       "id": "ventoy",
+      "entrypoint": "ventoy-1.1.18/Ventoy2Disk.exe",
       "name": "Ventoy",
       "category": "utilities",
       "description": "Multi-boot USB builder: drop ISOs on the stick, no reflash needed.",
