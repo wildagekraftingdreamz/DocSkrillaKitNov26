@@ -4,7 +4,10 @@ Uses QMP (JSON) rather than the human monitor, because the human monitor echoes
 keystrokes and hides the actual reply. Frames are pulled with screendump and
 converted from QEMU's PPM to PNG so they can be inspected as images.
 
-Usage: python scripts/qemu-boot.py legacy|uefi [seconds-to-run]
+Usage: python scripts/qemu-boot.py legacy|uefi [seconds-to-run] [--no-keypress]
+
+The --no-keypress flag sends no keys at all, which is how you prove the ISO
+boots unattended instead of waiting at "Press any key to boot from CD or DVD".
 """
 
 from __future__ import annotations
@@ -103,11 +106,18 @@ class Qmp:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        print("usage: qemu-boot.py legacy|uefi [seconds]")
+    flags = [arg for arg in sys.argv[1:] if arg.startswith("--")]
+    positional = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
+    no_keypress = "--no-keypress" in flags
+    unknown = set(flags) - {"--no-keypress"}
+    if unknown:
+        print(f"unknown flag(s): {', '.join(sorted(unknown))}")
         return 2
-    mode = sys.argv[1].lower()
-    run_for = int(sys.argv[2]) if len(sys.argv) > 2 else 200
+    if not positional:
+        print("usage: qemu-boot.py legacy|uefi [seconds] [--no-keypress]")
+        return 2
+    mode = positional[0].lower()
+    run_for = int(positional[1]) if len(positional) > 1 else 200
     if mode not in {"legacy", "uefi"}:
         print("usage: qemu-boot.py legacy|uefi [seconds]")
         return 2
@@ -161,14 +171,18 @@ def main() -> int:
         qmp = Qmp(sock)
         qmp.send(execute="qmp_capabilities")
 
-        # The ISO's boot entry is "Press any key to boot from CD or DVD"; without
-        # a keypress the firmware gives up and falls through to PXE.
-        for key_at in (2, 5, 8, 12, 16, 20, 25, 30):
-            while time.time() - started < key_at:
-                time.sleep(0.2)
-            qmp.send(execute="send-key",
-                     arguments={"keys": [{"type": "qcode", "data": "spc"}]})
-        print("  keypresses sent for the boot prompt")
+        # An ISO with boot\bootfix.bin prompts "Press any key to boot from CD or
+        # DVD"; without a key the firmware gives up and falls through to PXE.
+        # --no-keypress proves the media no longer needs that key.
+        if no_keypress:
+            print("  keypress injection disabled: the boot must proceed on its own")
+        else:
+            for key_at in (2, 5, 8, 12, 16, 20, 25, 30):
+                while time.time() - started < key_at:
+                    time.sleep(0.2)
+                qmp.send(execute="send-key",
+                         arguments={"keys": [{"type": "qcode", "data": "spc"}]})
+            print("  keypresses sent for the boot prompt")
 
         marks = [4, 15, 30, 60, 100, 150, 210, 270, 340, 420, 500]
         marks = [m for m in marks if m <= run_for]

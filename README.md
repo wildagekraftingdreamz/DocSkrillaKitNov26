@@ -80,6 +80,12 @@ powershell -ExecutionPolicy Bypass -File scripts\make-usb.ps1 -Iso dist\DocSkril
 Linux live media: `bash scripts/build-linux-iso.sh` (requires a prepared rootfs,
 see `docs/ARCHITECTURE.md`).
 
+The ISO is assembled with `oscdimg` and the ADK's `efisys_noprompt.bin` rather
+than `MakeWinPEMedia`: the latter always uses the prompting `efisys.bin`, which
+stops at "Press any key to boot from CD or DVD" and, in UEFI, times out into PXE
+when nobody is at the keyboard. Deleting `boot\bootfix.bin` alone does not fix
+that — the UEFI prompt is inside the loader, not on the disc.
+
 Before trusting the ISO, boot it in both **UEFI** and **legacy** mode.
 `scripts/qemu-boot.py` does that headless with a portable QEMU and saves screen
 dumps; see [`docs/TESTING.md`](docs/TESTING.md) for the setup and what the

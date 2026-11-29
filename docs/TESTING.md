@@ -8,7 +8,7 @@ result has to be a picture of the screen, not an assumption.
 
 | Piece | Why | How |
 | --- | --- | --- |
-| Windows ADK + WinPE add-on | `copype`, `MakeWinPEMedia`, `WinPE_OCs` | `winget install --id Microsoft.WindowsADK -e` then `winget install --id Microsoft.WindowsADK.WinPEAddon -e` |
+| Windows ADK + WinPE add-on | `copype`, `oscdimg`, `WinPE_OCs` | `winget install --id Microsoft.WindowsADK -e` then `winget install --id Microsoft.WindowsADK.WinPEAddon -e` |
 | Elevated shell | `dism` mounts `boot.wim`; `oscdimg` writes the ISO | UAC prompt per command |
 | Portable QEMU in `vendor\qemu` | boot test without installing a hypervisor | see below |
 | The ISO | `dist\DocSkrillaKit.iso` | `scripts\build-winpe.ps1` |
@@ -40,14 +40,31 @@ route was: pull the CAB out of the MSI (scan for the `MSCF` header, take
 powershell -ExecutionPolicy Bypass -File scripts\build-winpe.ps1   # elevated
 ```
 
-The script runs `copype` and `MakeWinPEMedia` through the ADK's own
-`DandISetEnv.bat`; without it `WinPERoot`, `OSCDImgRoot` and `DISMRoot` are empty
-and `copype` fails with "processor architecture was not found".
+The script runs `copype` through the ADK's own `DandISetEnv.bat`; without it
+`WinPERoot`, `OSCDImgRoot` and `DISMRoot` are empty and `copype` fails with
+"processor architecture was not found".
 
-It also deletes `media\boot\bootfix.bin` from the staged tree. That file is the
-reason a fresh WinPE ISO stops at **"Press any key to boot from CD or DVD"** — in
-UEFI, a firmware that gets no key times out
-(`BdsDxe: failed to start Boot0001 … Time out`) and falls through to PXE.
+**The ISO is built with `oscdimg`, not `MakeWinPEMedia`.** WinPE media carry two
+separate boot prompts, and `MakeWinPEMedia` hard-codes the prompting variant of
+the UEFI one:
+
+| Chain | Loader | Where the prompt comes from |
+| --- | --- | --- |
+| BIOS / El Torito | `etfsboot.com` | `\boot\bootfix.bin` on the disc (the name is also baked into `etfsboot.com`'s own name table) |
+| UEFI | `efisys.bin` | the loader image itself |
+
+The ADK ships `efisys_noprompt.bin` next to `efisys.bin` in `Oscdimg\amd64`, so
+the script assembles the image itself:
+
+```
+oscdimg -m -o -u2 -udfver102 "-bootdata:2#p0,e,b<etfsboot.com>#pEF,e,b<efisys_noprompt.bin>" <media> <iso>
+```
+
+Deleting `media\boot\bootfix.bin` on its own is **not** enough. That was tried
+first: the staged tree was rebuilt without the file, and the finished ISO still
+stopped at "Press any key to boot from CD or DVD" because the prompt that
+matters in UEFI lives in `efisys.bin`, not on the disc. The deletion is kept
+anyway, since it removes the BIOS-side dependency on that file.
 
 ## Boot test
 
@@ -61,8 +78,10 @@ Both run headless (`-display none`) and pull frames from the QEMU monitor over
 `screendump` must go through QMP with a JSON filename. Frames land as PNG in
 `work\boot\<mode>\`, which is the evidence for "where did it stop".
 
-The driver sends keypresses during the first 30 seconds, so it still works
-against an ISO that has `bootfix.bin` and prompts.
+The driver sends keypresses during the first 30 seconds by default, so it still
+works against an ISO that prompts. Pass `--no-keypress` to send nothing at all —
+that is the only way to prove the media boots unattended rather than falling
+through to PXE.
 
 ## Settings that matter
 
@@ -76,17 +95,23 @@ against an ISO that has `bootfix.bin` and prompts.
 
 ## What the current image does
 
-Build `2a5ee786…` (558.3 MB), booted in this VM:
-
-* **Legacy:** Windows splash (t+4…30 s) → `wpeinit.exe` console (t+100 s) →
-  DocSkrillaKit GUI at t+150 s, stable through t+270 s. It reports
+* **Legacy and UEFI both reach the GUI** on build `2a5ee786…` (558.3 MB, built
+  with the prompting `efisys.bin`): Windows/OVMF splash → `wpeinit.exe` console
+  (t+100 s) → DocSkrillaKit at t+150 s, stable through t+270 s. It reports
   `Loaded 26 module(s) [all]` and `ready - windows host, elevated`, with
   `startnet.cmd` behind the window.
-* **UEFI:** TianoCore splash → boot prompt (removed in later builds) → black while
-  loading → the same GUI at t+150 s, stable through t+270 s.
+* **UEFI without a keypress stops** on that build: the prompt times out and the
+  firmware falls through to PXE (`BdsDxe: failed to start Boot0001 … Time out`).
+  Passing one keypress to the VM was enough to boot normally.
+* **The `efisys_noprompt.bin` build `377ae706…` (555.8 MB) has not been booted
+  unattended yet.** Its build succeeds and it differs from the tested image only
+  in the UEFI loader, but "boots with no input" is still an open claim — the run
+  that would have settled it was stopped on request.
 
 ## Still unproven
 
+* **Unattended UEFI boot** on the `efisys_noprompt.bin` image — see above; the
+  build is in place, the no-keypress boot has not been run to completion.
 * **Secure Boot.** The image is unsigned; real hardware with Secure Boot on will
   refuse it until it is signed via the Microsoft UEFI CA or Secure Boot is
   disabled (`docs/SECURITY.md`).

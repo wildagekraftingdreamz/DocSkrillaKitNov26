@@ -99,13 +99,14 @@ finally {
     Pop-Location
 }
 
-# The ADK media ships boot\bootfix.bin, which makes the finished ISO stop at
-# "Press any key to boot from CD or DVD". A UEFI firmware that gets no key
-# times out and falls through to PXE, so an unattended boot never starts.
+# The ADK media ships boot\bootfix.bin, which drives the BIOS/El Torito side of
+# "Press any key to boot from CD or DVD". Removing it settles the BIOS chain but
+# does NOT settle UEFI: that prompt lives in efisys.bin, which is why the ISO
+# below is built with efisys_noprompt.bin instead of MakeWinPEMedia.
 $bootPrompt = Join-Path $media 'media\boot\bootfix.bin'
 if (Test-Path $bootPrompt) {
     Remove-Item $bootPrompt -Force
-    Write-Host '  boot prompt removed (bootfix.bin): the ISO boots unattended'
+    Write-Host '  bootfix.bin removed (BIOS-side prompt); UEFI is handled by efisys_noprompt'
 }
 
 $wim = Join-Path $media 'media\sources\boot.wim'
@@ -184,14 +185,19 @@ finally {
 
 $iso = Join-Path $OutDir 'DocSkrillaKit.iso'
 Write-Host '  building ISO...'
-Push-Location $adk.Tools
-try {
-    & cmd.exe /c "call `"$adkEnv`" >nul && MakeWinPEMedia.cmd /ISO `"$media`" `"$iso`"" | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "MakeWinPEMedia failed with exit code $LASTEXITCODE" }
+# MakeWinPEMedia builds with efisys.bin, whose UEFI boot entry stops at
+# "Press any key to boot from CD or DVD" and falls through to PXE when nobody
+# answers. efisys_noprompt.bin is the same loader without that prompt, so the
+# ISO is built with oscdimg directly.
+$oscdimg  = Join-Path $env:OSCDImgRoot 'oscdimg.exe'
+$efiBoot  = Join-Path $env:OSCDImgRoot 'efisys_noprompt.bin'
+$biosBoot = Join-Path $env:OSCDImgRoot 'etfsboot.com'
+foreach ($tool in @($oscdimg, $efiBoot, $biosBoot)) {
+    if (-not (Test-Path $tool)) { throw "ISO tool missing: $tool" }
 }
-finally {
-    Pop-Location
-}
+Write-Host '  building ISO (efisys_noprompt, unattended boot)...'
+& $oscdimg -m -o -u2 -udfver102 "-bootdata:2#p0,e,b$biosBoot#pEF,e,b$efiBoot" (Join-Path $media 'media') $iso | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "oscdimg failed with exit code $LASTEXITCODE" }
 
 if (-not (Test-Path $iso)) { throw "ISO not produced at $iso" }
 $size = [math]::Round((Get-Item $iso).Length / 1MB, 1)
