@@ -99,6 +99,15 @@ finally {
     Pop-Location
 }
 
+# The ADK media ships boot\bootfix.bin, which makes the finished ISO stop at
+# "Press any key to boot from CD or DVD". A UEFI firmware that gets no key
+# times out and falls through to PXE, so an unattended boot never starts.
+$bootPrompt = Join-Path $media 'media\boot\bootfix.bin'
+if (Test-Path $bootPrompt) {
+    Remove-Item $bootPrompt -Force
+    Write-Host '  boot prompt removed (bootfix.bin): the ISO boots unattended'
+}
+
 $wim = Join-Path $media 'media\sources\boot.wim'
 New-Item -ItemType Directory -Path $mount -Force | Out-Null
 Write-Host '  mounting boot.wim...'

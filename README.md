@@ -80,6 +80,11 @@ powershell -ExecutionPolicy Bypass -File scripts\make-usb.ps1 -Iso dist\DocSkril
 Linux live media: `bash scripts/build-linux-iso.sh` (requires a prepared rootfs,
 see `docs/ARCHITECTURE.md`).
 
+Before trusting the ISO, boot it in both **UEFI** and **legacy** mode.
+`scripts/qemu-boot.py` does that headless with a portable QEMU and saves screen
+dumps; see [`docs/TESTING.md`](docs/TESTING.md) for the setup and what the
+current image is known to do.
+
 **Secure Boot:** the built PE image is unsigned, so Secure Boot must be disabled
 on the target (or the media signed via the Microsoft UEFI CA — an EV certificate
 plus submission process). This is documented, not hidden, in

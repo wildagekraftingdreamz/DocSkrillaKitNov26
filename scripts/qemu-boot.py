@@ -1,0 +1,219 @@
+"""Boot dist/DocSkrillaKit.iso headless in QEMU and capture what the screen shows.
+
+Uses QMP (JSON) rather than the human monitor, because the human monitor echoes
+keystrokes and hides the actual reply. Frames are pulled with screendump and
+converted from QEMU's PPM to PNG so they can be inspected as images.
+
+Usage: python scripts/qemu-boot.py legacy|uefi [seconds-to-run]
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import pathlib
+import socket
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+QEMU = ROOT / "vendor" / "qemu" / "qemu-system-x86_64.exe"
+ISO = ROOT / "dist" / "DocSkrillaKit.iso"
+
+
+def ppm_to_png(ppm: pathlib.Path, png: pathlib.Path) -> tuple[int, int]:
+    data = ppm.read_bytes()
+    if not data.startswith(b"P6"):
+        raise ValueError(f"not a binary PPM: {data[:8]!r}")
+    idx, fields = 2, []
+    while len(fields) < 3:
+        while data[idx : idx + 1].isspace():
+            idx += 1
+        if data[idx : idx + 1] == b"#":
+            while data[idx : idx + 1] not in (b"\n", b"\r"):
+                idx += 1
+            continue
+        start = idx
+        while not data[idx : idx + 1].isspace():
+            idx += 1
+        fields.append(int(data[start:idx]))
+    idx += 1
+    width, height, maxval = fields
+    pixels = data[idx : idx + width * height * 3]
+    if maxval != 255 or len(pixels) != width * height * 3:
+        raise ValueError(f"bad PPM ({maxval=}, {len(pixels)} bytes)")
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        raw += pixels[y * width * 3 : (y + 1) * width * 3]
+
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        return (struct.pack(">I", len(payload)) + tag + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF))
+
+    png.write_bytes(b"\x89PNG\r\n\x1a\n"
+                    + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+                    + chunk(b"IEND", b""))
+    return width, height
+
+
+def short_path(path: pathlib.Path) -> str:
+    """8.3 form of a path, because HMP screendump cannot take a quoted argument."""
+    buf = ctypes.create_unicode_buffer(1024)
+    if ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, 1024):
+        return buf.value
+    return str(path)
+
+
+class Qmp:
+    def __init__(self, sock: socket.socket) -> None:
+        self.sock = sock
+        self.buf = b""
+        self.greeting = self.read()
+
+    def read(self) -> dict:
+        while b"\n" not in self.buf:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                return {"error": "connection closed"}
+            self.buf += chunk
+        line, _, self.buf = self.buf.partition(b"\n")
+        try:
+            return json.loads(line)
+        except json.JSONDecodeError:
+            return {"raw": line.decode(errors="replace")}
+
+    def send(self, **payload) -> dict:
+        self.sock.sendall((json.dumps(payload) + "\n").encode())
+        while True:
+            reply = self.read()
+            if "event" in reply:
+                continue
+            return reply
+
+    def hmp(self, command: str) -> str:
+        reply = self.send(execute="human-monitor-command", arguments={"command-line": command})
+        if "error" in reply:
+            return "ERROR: " + str(reply["error"].get("desc", reply["error"]))
+        return str(reply.get("return", ""))
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("usage: qemu-boot.py legacy|uefi [seconds]")
+        return 2
+    mode = sys.argv[1].lower()
+    run_for = int(sys.argv[2]) if len(sys.argv) > 2 else 200
+    if mode not in {"legacy", "uefi"}:
+        print("usage: qemu-boot.py legacy|uefi [seconds]")
+        return 2
+    for path, label in ((QEMU, "QEMU"), (ISO, "ISO")):
+        if not path.is_file():
+            print(f"{label} missing: {path}")
+            return 2
+
+    outdir = ROOT / "work" / "boot" / mode
+    outdir.mkdir(parents=True, exist_ok=True)
+    for stale in list(outdir.glob("*.ppm")) + list(outdir.glob("*.png")):
+        stale.unlink()
+    qemu_log = ROOT / "work" / f"qemu-{mode}.out"
+    qemu_log.write_text("")
+
+    port = 4444 if mode == "legacy" else 4445
+    # No -no-reboot: a guest reset should loop visibly, not end the observation.
+    # thread=single: multi-threaded TCG on Windows is a known source of guest
+    # hangs, which is what froze the first legacy attempt on the boot splash.
+    args = [str(QEMU), "-m", "4096", "-smp", "1", "-accel", "tcg,thread=single",
+            "-cpu", "max", "-vga", "std", "-display", "none", "-cdrom", str(ISO),
+            "-boot", "d", "-qmp", f"tcp:127.0.0.1:{port},server,nowait"]
+    if mode == "uefi":
+        ovmf = ROOT / "vendor" / "qemu" / "share" / "edk2-x86_64-code.fd"
+        if not ovmf.is_file():
+            print(f"OVMF missing: {ovmf}")
+            return 2
+        args += ["-drive", f"if=pflash,format=raw,readonly=on,file={ovmf}"]
+        print(f"firmware : OVMF ({ovmf.name})")
+    else:
+        print("firmware : SeaBIOS (default)")
+
+    started = time.time()
+    with open(qemu_log, "wb") as log_handle:
+        proc = subprocess.Popen(args, cwd=str(QEMU.parent), stdout=log_handle, stderr=subprocess.STDOUT)
+
+        sock = None
+        for _ in range(60):
+            if proc.poll() is not None:
+                break
+            try:
+                sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+                break
+            except OSError:
+                time.sleep(0.5)
+        if sock is None:
+            print(f"QEMU never opened QMP (exit {proc.returncode})")
+            print(qemu_log.read_text(errors="replace")[-600:])
+            return 1
+        sock.settimeout(15)
+        qmp = Qmp(sock)
+        qmp.send(execute="qmp_capabilities")
+
+        # The ISO's boot entry is "Press any key to boot from CD or DVD"; without
+        # a keypress the firmware gives up and falls through to PXE.
+        for key_at in (2, 5, 8, 12, 16, 20, 25, 30):
+            while time.time() - started < key_at:
+                time.sleep(0.2)
+            qmp.send(execute="send-key",
+                     arguments={"keys": [{"type": "qcode", "data": "spc"}]})
+        print("  keypresses sent for the boot prompt")
+
+        marks = [4, 15, 30, 60, 100, 150, 210, 270, 340, 420, 500]
+        marks = [m for m in marks if m <= run_for]
+        for index, mark in enumerate(marks, 1):
+            while time.time() - started < mark:
+                if proc.poll() is not None:
+                    break
+                time.sleep(1)
+            if proc.poll() is not None:
+                print(f"  QEMU exited before t+{mark}s (code {proc.returncode})")
+                break
+            ppm = outdir / f"{index:02d}-t{mark:03d}.ppm"
+            # QMP screendump takes a JSON string filename; the HMP variant parses
+            # its argument as an expression and rejects Windows paths.
+            reply = qmp.send(execute="screendump", arguments={"filename": str(ppm)})
+            if "error" in reply:
+                reply = reply["error"].get("desc", str(reply["error"]))
+            else:
+                reply = ""
+            status = qmp.hmp("info status").strip().replace("\r\n", " ")
+            if ppm.is_file():
+                try:
+                    w, h = ppm_to_png(ppm, ppm.with_suffix(".png"))
+                    print(f"  t+{mark:>3}s  {ppm.with_suffix('.png').name}  {w}x{h}  [{status[:40]}]")
+                except ValueError as exc:
+                    print(f"  t+{mark:>3}s  {ppm.name}: {exc}")
+            else:
+                print(f"  t+{mark:>3}s  no frame (reply={reply.strip()[:80]!r}, {status[:40]})")
+
+        if proc.poll() is None:
+            qmp.send(execute="quit")
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    sock.close()
+
+    frames = sorted(outdir.glob("*.png"))
+    print(f"\nframes   : {len(frames)} in {outdir}")
+    print(f"exit code: {proc.returncode}")
+    text = qemu_log.read_text(errors="replace").strip()
+    if text:
+        print("qemu log :\n" + text[-800:])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
