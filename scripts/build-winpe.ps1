@@ -20,11 +20,14 @@
 param(
     [ValidateSet('amd64', 'arm64')]
     [string]$Arch = 'amd64',
-    [string]$OutDir = (Join-Path $PSScriptRoot '..\dist')
+    # Resolved in the body: $PSScriptRoot is empty while param() defaults bind
+    # under Windows PowerShell 5.1, which made Join-Path throw before anything ran.
+    [string]$OutDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$repo = (Resolve-Path (Join-Path (Split-Path -Parent $PSCommandPath) '..')).Path
+if (-not $OutDir) { $OutDir = Join-Path $repo 'dist' }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 $work = Join-Path $repo 'build\winpe'
 $media = Join-Path $work 'media'
@@ -103,7 +106,9 @@ try {
     }
     else {
         Write-Warning 'vendor\python-embed missing - the media will boot but the Python launcher will not start.'
-        Write-Warning 'Download the Windows embeddable zip (3.12 x64), extract it to vendor\python-embed, then rebuild.'
+        Write-Warning 'Download the Windows embeddable zip (3.13 x64), extract it to vendor\python-embed, then graft'
+        Write-Warning 'Lib\tkinter, DLLs\_tkinter.pyd, tcl86t.dll, tk86t.dll and the tcl\ directory from a full install.'
+        Write-Warning 'The embeddable zip has no Tk, so the GUI cannot start without that graft.'
     }
 
     # WinPE already ships WinPE-PowerShell; add the scripting stack the toolkit needs.
@@ -116,13 +121,16 @@ try {
 @echo off
 wpeinit
 set PATH=%SYSTEMROOT%\system32;%SYSTEMROOT%;X:\DocSkrillaKit\python;X:\DocSkrillaKit\python\Scripts
+rem PYTHONPATH is ignored: an embeddable runtime with a ._pth file reads its
+rem search path only from that file, which points at ..\src.
 if exist X:\DocSkrillaKit\python\python.exe (
     X:\DocSkrillaKit\python\python.exe -m docskrilla --manifest X:\DocSkrillaKit\manifest\tools.json info
-    set PYTHONPATH=X:\DocSkrillaKit\src
     X:\DocSkrillaKit\python\python.exe -m docskrilla gui
     if errorlevel 1 (
         echo.
-        echo The launcher could not start. Opening a console for manual triage.
+        echo The launcher could not start - usually Tk missing from the embedded Python.
+        echo Falling back to the text console.
+        X:\DocSkrillaKit\python\python.exe -m docskrilla info
         cmd.exe
     )
 ) else (

@@ -24,6 +24,10 @@ from docskrilla import manifest as mf
 from docskrilla import platform_info as pi
 
 
+# Payloads that arrive as archives/installers cannot be executed directly.
+ARCHIVE_SUFFIXES = {".zip", ".7z", ".rar", ".gz", ".xz", ".tar", ".msi", ".iso"}
+
+
 def sha256_file(path: Path, chunk: int = 1024 * 1024) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -89,6 +93,13 @@ def verify_payload(module: mf.Module, root: Path | None = None) -> dict:
             "detail": "checksum does not match the manifest",
             "expected_sha256": module.sha256,
             "actual_sha256": actual,
+        }
+    if path.suffix.lower() in ARCHIVE_SUFFIXES:
+        return {
+            "module": module.id,
+            "kind": module.kind,
+            "state": "archived",
+            "detail": f"{path.name} verified, but it is an archive and must be extracted to run",
         }
     return {"module": module.id, "kind": module.kind, "state": "ready", "detail": str(path)}
 
@@ -181,6 +192,11 @@ def run_module(
             return finish(None, "payload has no pinned sha256 - rerun with --allow-unverified to execute")
         path = payload_path(module, root)
         if path is not None:
+            if path.suffix.lower() in ARCHIVE_SUFFIXES:
+                return finish(
+                    None,
+                    f"payload is an archive ({path.suffix}); extract it or declare an entrypoint before running",
+                )
             argv = [str(path), *argv[1:]]
 
     if not execute:

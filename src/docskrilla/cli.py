@@ -150,16 +150,13 @@ def cmd_verify(args) -> int:
             print(f"error: no module '{args.id}'", file=sys.stderr)
             return 2
         modules = [module]
-    tally = {"ready": 0, "missing": 0, "unverified": 0, "mismatch": 0}
+    tally = {"ready": 0, "archived": 0, "missing": 0, "unverified": 0, "mismatch": 0}
     for module in modules:
         state = runner.verify_payload(module)
         tally[state["state"]] = tally.get(state["state"], 0) + 1
         if state["state"] != "ready" or args.verbose:
             print(f"{state['state']:<11} {module.id:<24} {state['detail']}")
-    print(
-        f"\nready {tally['ready']} | missing {tally['missing']} | "
-        f"unverified {tally['unverified']} | mismatch {tally['mismatch']}"
-    )
+    print("\n" + " | ".join(f"{key} {value}" for key, value in sorted(tally.items())))
     if tally["mismatch"]:
         print("error: checksum mismatches found - do not boot with these payloads", file=sys.stderr)
         return 1

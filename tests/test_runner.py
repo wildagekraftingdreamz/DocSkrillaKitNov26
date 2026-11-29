@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,6 +94,21 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(runner.verify_payload(module, root)["state"], "mismatch")
             record = runner.run_module(module, execute=True, root=root)
             self.assertIn("checksum mismatch", record.note)
+
+    def test_archive_payload_is_refused_not_executed(self) -> None:
+        archive = b"PK\x03\x04"
+        module = _module(kind="payload", params=[], run={"default": ["probe"]},
+                         url="https://example.invalid/probe",
+                         sha256=hashlib.sha256(archive).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = mf.payload_dir(module.id, root)
+            target.mkdir(parents=True)
+            (target / "probe.zip").write_bytes(archive)
+            self.assertEqual(runner.verify_payload(module, root)["state"], "archived")
+            record = runner.run_module(module, execute=True, allow_unverified=True, root=root)
+            self.assertIn("payload is an archive", record.note)
+            self.assertIsNone(record.exit_code)
 
     def test_run_records_do_not_collide(self) -> None:
         module = _module()
