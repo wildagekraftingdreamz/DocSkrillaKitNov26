@@ -5,6 +5,16 @@ keystrokes and hides the actual reply. Frames are pulled with screendump and
 converted from QEMU's PPM to PNG so they can be inspected as images.
 
 Usage: python scripts/qemu-boot.py legacy|uefi [seconds-to-run] [--iso path] [--no-keypress]
+                            [--keys tab,ret,...] [--type "command"]
+
+--keys drives the guest GUI from the keyboard: after the boot frames are
+captured, each named key is sent in order and followed by a frame a few seconds
+later. That is how a payload can be launched inside the booted image and
+photographed doing it. --type sends a command line into a console the image
+left open and presses Enter, which is how a payload is launched for real. Keys
+go to the focused window without adding hardware; an emulated pointer is
+deliberately not used, because adding a usb-tablet to this VM made WinPE restart
+on its own.
 
 --iso defaults to dist/DocSkrillaKit.iso; pass it to test an image that was
 filed elsewhere (the built ISOs are kept in DocSkrillaIsos by hash).
@@ -108,6 +118,27 @@ class Qmp:
         return str(reply.get("return", ""))
 
 
+# Key names accepted by --keys, mapped to the qcodes QEMU's send-key wants.
+QCODES = {
+    "tab": ["tab"], "ret": ["ret"], "enter": ["ret"], "esc": ["esc"],
+    "spc": ["spc"], "space": ["spc"], "up": ["up"], "down": ["down"],
+    "left": ["left"], "right": ["right"], "f5": ["f5"], "f6": ["f6"],
+    "altf4": ["alt", "f4"], "stab": ["shift", "tab"],
+}
+# Characters --type can send, as the qcodes each one needs.
+TYPEMAP = {
+    " ": ["spc"], "\\": ["backslash"], ":": ["shift", "semicolon"],
+    ".": ["dot"], "-": ["minus"], "_": ["shift", "minus"],
+    "/": ["slash"], "=": ["equal"], "\"": ["shift", "apostrophe"],
+}
+for _char in "abcdefghijklmnopqrstuvwxyz0123456789":
+    TYPEMAP[_char] = [_char]
+for _letter in "abcdefghijklmnopqrstuvwxyz":
+    QCODES[_letter] = [_letter]
+for _digit in "0123456789":
+    QCODES[_digit] = [_digit]
+
+
 def main() -> int:
     argv = sys.argv[1:]
     iso = ISO
@@ -117,6 +148,30 @@ def main() -> int:
             print("--iso needs a path")
             return 2
         iso = pathlib.Path(argv[at + 1])
+        del argv[at : at + 2]
+    typed = ""
+    if "--type" in argv:
+        at = argv.index("--type")
+        if at + 1 >= len(argv):
+            print("--type needs a string")
+            return 2
+        typed = argv[at + 1]
+        unsupported = {ch for ch in typed if ch not in TYPEMAP}
+        if unsupported:
+            print(f"--type cannot send: {', '.join(sorted(unsupported))!r}")
+            return 2
+        del argv[at : at + 2]
+    keys: list[str] = []
+    if "--keys" in argv:
+        at = argv.index("--keys")
+        if at + 1 >= len(argv):
+            print("--keys needs a comma separated list, e.g. tab,tab,ret")
+            return 2
+        keys = [item.strip().lower() for item in argv[at + 1].split(",") if item.strip()]
+        unknown_keys = set(keys) - set(QCODES)
+        if unknown_keys:
+            print(f"unknown key(s): {', '.join(sorted(unknown_keys))}")
+            return 2
         del argv[at : at + 2]
     flags = [arg for arg in argv if arg.startswith("--")]
     positional = [arg for arg in argv if not arg.startswith("--")]
@@ -153,6 +208,7 @@ def main() -> int:
     args = [str(QEMU), "-m", "4096", "-smp", "1", "-accel", "tcg,thread=single",
             "-cpu", "max", "-vga", "std", "-display", "none", "-cdrom", str(iso),
             "-boot", "d", "-qmp", f"tcp:127.0.0.1:{port},server,nowait"]
+
     if mode == "uefi":
         ovmf = ROOT / "vendor" / "qemu" / "share" / "edk2-x86_64-code.fd"
         if not ovmf.is_file():
@@ -224,6 +280,39 @@ def main() -> int:
                     print(f"  t+{mark:>3}s  {ppm.name}: {exc}")
             else:
                 print(f"  t+{mark:>3}s  no frame (reply={reply.strip()[:80]!r}, {status[:40]})")
+
+        # Drive the GUI from the keyboard: every key is followed by a frame, so
+        # the effect of each key is on disk even when the interaction fails.
+        for index, key in enumerate(keys, 1):
+            if proc.poll() is not None:
+                print(f"  QEMU exited before key {index} ({key})")
+                break
+            qmp.send(execute="send-key", arguments={
+                "keys": [{"type": "qcode", "data": qcode} for qcode in QCODES[key]]})
+            print(f"  key {index}: {key}")
+            time.sleep(4)
+            shot = outdir / f"k{index:02d}-after-{key}.ppm"
+            reply = qmp.send(execute="screendump", arguments={"filename": str(shot)})
+            if "error" in reply:
+                print(f"  key {index}: screendump failed {reply['error']}")
+            elif shot.is_file():
+                w, h = ppm_to_png(shot, shot.with_suffix(".png"))
+                print(f"  key {index}: {shot.with_suffix('.png').name}  {w}x{h}")
+
+        if typed and proc.poll() is None:
+            for char in typed:
+                qmp.send(execute="send-key", arguments={
+                    "keys": [{"type": "qcode", "data": code} for code in TYPEMAP[char]]})
+                time.sleep(0.03)
+            qmp.send(execute="send-key", arguments={"keys": [{"type": "qcode", "data": "ret"}]})
+            print(f"  typed {len(typed)} chars + Enter")
+            for wait in (8, 12, 20):
+                time.sleep(wait)
+                shot = outdir / f"typed-{wait:02d}.ppm"
+                reply = qmp.send(execute="screendump", arguments={"filename": str(shot)})
+                if "error" not in reply and shot.is_file():
+                    w, h = ppm_to_png(shot, shot.with_suffix(".png"))
+                    print(f"  typed: {shot.with_suffix('.png').name}  {w}x{h}")
 
         if proc.poll() is None:
             qmp.send(execute="quit")

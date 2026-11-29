@@ -179,8 +179,13 @@ if exist X:\DocSkrillaKit\python\python.exe (
         echo The launcher could not start - usually Tk missing from the embedded Python.
         echo Falling back to the text console.
         X:\DocSkrillaKit\python\python.exe -m docskrilla info
-        cmd.exe
     )
+    rem Always end on a console. Without this, closing the launcher ends startnet and
+    rem WinPE restarts, which leaves the machine on a dead screen instead of a prompt
+    rem where a payload can be started by hand.
+    echo.
+    echo DocSkrillaKit: launcher closed. Type a tool path to run it, or 'exit' to restart.
+    cmd.exe
 ) else (
     echo DocSkrillaKit: embedded Python missing from the media.
     cmd.exe
