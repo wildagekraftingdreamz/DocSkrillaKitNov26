@@ -637,7 +637,7 @@
     },
     {
       "id": "ventoy",
-      "entrypoint": "ventoy-1.1.18/Ventoy2Disk.exe",
+      "entrypoint": "ventoy-1.1.18/altexe/Ventoy2Disk_X64.exe",
       "name": "Ventoy",
       "category": "utilities",
       "description": "Multi-boot USB builder: drop ISOs on the stick, no reflash needed.",

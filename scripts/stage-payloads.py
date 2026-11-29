@@ -12,7 +12,6 @@ payload that was swapped after the manifest was pinned.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import shutil
 import sys
 import zipfile
@@ -21,17 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docskrilla import manifest as mf  # noqa: E402
-
-
-def sha256_file(path: Path, chunk: int = 1024 * 1024) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        while True:
-            block = handle.read(chunk)
-            if not block:
-                break
-            digest.update(block)
-    return digest.hexdigest()
+from docskrilla.runner import sha256_file  # noqa: E402
 
 
 def extract_zip(archive: Path, dest: Path) -> int:

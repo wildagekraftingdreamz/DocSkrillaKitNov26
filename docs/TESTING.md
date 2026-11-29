@@ -77,7 +77,10 @@ The media ships its bundled tools **extracted**, not as archives:
 * `boot.wim` grows by ~50 MB even though the payloads are 137 MB on disk — the
   WIM compresses them.
 * A module may declare an `entrypoint` (`testdisk-7.2/testdisk_win.exe`,
-  `Autoruns64.exe`, `ventoy-1.1.18/Ventoy2Disk.exe`, `memtest64.efi`). When that
+  `Autoruns64.exe`, `ventoy-1.1.18/altexe/Ventoy2Disk_X64.exe`,
+  `memtest64.efi`). The entrypoint must be a 64-bit binary: the amd64 media
+  carries no 32-bit subsystem, so a 32-bit entrypoint is present and verified
+  but cannot run (see the launch test below). When that
   file exists the runner reports `ready` and starts it directly. Without one it
   still reports `archived` and refuses to run, which is what the host tree does:
   it holds the pinned archives and nothing extracted.
@@ -163,6 +166,40 @@ through to PXE.
   tree has 121 entries, all four entrypoints resolve, and no `.zip` ships except
   `python\python313.zip`. Frames: `work\boot\{legacy,uefi}-73e27214\`.
 
+* **`8574c91b…` (634.4 MB) launches a payload from the console, but only a
+  64-bit one.** `startnet.cmd` now always ends on `cmd.exe`, so closing the
+  launcher leaves a usable prompt ("launcher closed. Type a tool path to run it,
+  or 'exit' to restart."). Driven from the keyboard:
+
+  ```bash
+  python scripts/qemu-boot.py legacy 330 --no-keypress --iso <path> \
+      --keys altf4 \
+      --type 'x:\docskrillakit\payloads\testdisk\testdisk-7.2\testdisk_win.exe'
+  ```
+
+  `k01-after-altf4.png` shows the GUI gone and `X:\Windows\System32>` under the
+  console banner; `typed-08.png` shows the echoed path and Windows refusing it:
+
+  ```
+  This version of x:\docskrillakit\payloads\testdisk\testdisk-7.2\testdisk_win.exe
+  is not compatible with the version of Windows you're running.
+  ```
+
+  That is not a staging fault: all four executables in `testdisk-7.2.win.zip`
+  are `IMAGE_FILE_MACHINE_I386` (`0x14c`), and the ADK's amd64 `WinPE_OCs` ships
+  no WoW64 component, so the image has no 32-bit subsystem at all. The same
+  mechanism does run a 64-bit payload — `--type
+  'x:\docskrillakit\payloads\autoruns\autoruns64.exe'` loads `Autoruns64.exe`
+  (`0x8664`, extracted from its zip into `boot.wim`) and paints the Sysinternals
+  license dialog over the console (`typed-08.png`, `typed-20.png`). Keep the
+  path lower case: `--type` maps only lower-case characters, so `Autoruns64.exe`
+  is refused before the VM even starts.
+
+  Frames: the driver empties `work\boot\legacy\` at the start of each run, so
+  the second run overwrote the TestDisk screenshots; the Autoruns ones are kept
+  in `work\boot\legacy-8574c91b\`. Logs, including the frame sizes of the
+  TestDisk run: `work\boot-run-8574.log` and `work\boot-run-autoruns.log`.
+
 ## Still unproven
 
 * **Secure Boot.** The image is unsigned; real hardware with Secure Boot on will
@@ -170,7 +207,10 @@ through to PXE.
   disabled (`docs/SECURITY.md`).
 * **Real hardware**, including network drivers: the base WinPE image has no NIC
   driver for most machines, so anything network-dependent is untested.
-* **The staged tools have not been executed from the media.** They are present,
-  were checksum-verified at staging time, and the runner reports them `ready`,
-  but no payload has been launched inside the booted VM yet — only the launcher
-  itself has been exercised.
+* **Most payloads are still unlaunched, and 32-bit ones cannot run at all.**
+  `Autoruns64.exe` is the only staged tool started inside the booted VM, and
+  only as far as its license dialog. TestDisk for Windows is 32-bit only
+  upstream, so its entrypoint is present, checksum-verified and reported
+  `ready`, yet the amd64 image cannot execute it; the same applies to any
+  other 32-bit payload. Closing that needs an x86 WinPE build or 64-bit
+  builds of the tools.
