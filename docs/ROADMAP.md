@@ -1,6 +1,6 @@
 # DocSkrillaKit — Roadmap
 
-Weeks are elapsed calendar weeks for the team in `docs/ESTIMATE.md`. Phases 2–5
+Weeks are elapsed calendar weeks for a small team. Phases 2–5
 overlap; the critical path is Phase 1 → Phase 3 → Phase 6.
 
 ## Phase 0 — Foundations (weeks 1–2)

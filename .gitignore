@@ -1,3 +1,6 @@
+# Commercial planning documents, kept local and never published
+private/
+
 # Editor/agent-local metadata, not project source
 .freebuff/
 

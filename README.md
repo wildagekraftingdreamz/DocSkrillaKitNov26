@@ -88,7 +88,7 @@ src/docskrilla/        engine: platform facts, diagnostics, manifest, runner, re
 manifest/tools.json    module catalogue (the source of truth for tools)
 scripts/               WinPE build, USB writer, Linux ISO build, payload fetcher
 tests/                 unittest suite (stdlib only)
-docs/                  architecture, roadmap, estimate, security
+docs/                  architecture, roadmap, security
 work/                  runtime reports, logs and run records (git-ignored)
 payloads/              downloaded tool payloads (git-ignored)
 ```
@@ -104,15 +104,17 @@ payloads/              downloaded tool payloads (git-ignored)
 * Destructive tools (`bootrec`, `diskpart`, `gparted`, `testdisk`, `ventoy`) carry
   `risk: high` in the catalogue and are surfaced as such in the UI.
 
-## Estimates
+## Planning
 
-Scope, phasing, team shape, timeline and cost bands live in
-[`docs/ESTIMATE.md`](docs/ESTIMATE.md). Milestones and acceptance criteria are in
-[`docs/ROADMAP.md`](docs/ROADMAP.md).
+Milestones, phasing and acceptance criteria are in
+[`docs/ROADMAP.md`](docs/ROADMAP.md). Commercial scope, team shape and cost bands
+are kept privately, outside this repository, and can be shared on request.
 
 ## Licensing
 
 DocSkrillaKit's own code is proprietary to the project. Bundled tools keep their
 own licences (GPL, MIT, Apache-2.0, freeware, commercial EULAs) and are not
 re-licensed here; several cannot be redistributed inside a paid image without a
-commercial licence. Check `docs/ESTIMATE.md` (legal risks) before shipping.
+commercial licence. Run the licence audit described in Phase 0 of
+[`docs/ROADMAP.md`](docs/ROADMAP.md) before shipping, and get legal review for the
+redistributed freeware entries.
