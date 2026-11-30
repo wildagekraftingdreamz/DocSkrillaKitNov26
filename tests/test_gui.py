@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from docskrilla import gui
@@ -134,6 +135,56 @@ class LaunchTest(unittest.TestCase):
         with mock.patch.object(gui.runner, "run_module", return_value=self._record()) as run:
             gui.launch_module(module, {"drive": "D:"}, confirm=lambda *_args: True)
         self.assertEqual(run.call_args.kwargs["params"], {"drive": "D:"})
+
+
+class ReportLocationTest(unittest.TestCase):
+    """A read-only DVD drive must never be the default save target."""
+
+    def test_cd_rom_is_ignored(self) -> None:
+        # D: is the DVD the media booted from; Z: is the stick.
+        self.assertEqual(gui.pick_report_root([(3, 5), (25, gui.DRIVE_FIXED)]), "Z:\\")
+
+    def test_removable_wins_over_fixed(self) -> None:
+        drives = [(3, gui.DRIVE_FIXED), (24, gui.DRIVE_REMOVABLE)]
+        self.assertEqual(gui.pick_report_root(drives), "Y:\\")
+
+    def test_highest_letter_wins_within_a_kind(self) -> None:
+        drives = [(4, gui.DRIVE_FIXED), (23, gui.DRIVE_FIXED)]
+        self.assertEqual(gui.pick_report_root(drives), "X:\\")
+
+    def test_only_cd_rom_means_no_default(self) -> None:
+        self.assertIsNone(gui.pick_report_root([(3, 5)]))
+
+    def test_c_drive_is_a_valid_target(self) -> None:
+        # WinPE can hand the operator's stick C:, so nothing may exclude it.
+        self.assertEqual(gui.pick_report_root([(2, gui.DRIVE_FIXED)]), "C:\\")
+
+    @unittest.skipUnless(pi.os_family() == "windows", "the scan uses the Windows drive API")
+    def test_the_scan_offers_c_drive(self) -> None:
+        class FakeKernel32:
+            @staticmethod
+            def GetLogicalDrives() -> int:
+                return (1 << 2) | (1 << 23)  # C: and the X: ramdisk
+
+            @staticmethod
+            def GetDriveTypeW(root: str) -> int:
+                return gui.DRIVE_FIXED
+
+        fake = SimpleNamespace(kernel32=FakeKernel32)
+        with mock.patch("ctypes.windll", fake):
+            self.assertEqual(gui.suggested_report_dir(), "C:\\")
+
+
+class OpenPathTest(unittest.TestCase):
+    """WinPE has no .html handler; that must not raise inside a Tk callback."""
+
+    def test_missing_handler_is_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "report.html"
+            report.write_text("<html></html>", encoding="utf-8")
+            with mock.patch.object(gui.os, "startfile", side_effect=OSError(1155, "no handler"),
+                                   create=True):
+                gui._open_path(report)  # must not raise
 
 
 class SaveReportTest(unittest.TestCase):

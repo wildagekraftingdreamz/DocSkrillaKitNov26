@@ -110,14 +110,24 @@ def display_available() -> bool:
 
 
 def _open_path(path: Path) -> None:
+    """Open a file for the operator, best effort.
+
+    WinPE has no handler registered for .html, and os.startfile raises
+    WinError 1155 there instead of failing quietly; that used to surface as an
+    exception inside the Tk callback right after a successful diagnostic run.
+    Opening the report is a convenience, so a missing handler must not matter.
+    """
     if not path.exists():
         return
-    if sys.platform.startswith("win"):
-        os.startfile(str(path))  # type: ignore[attr-defined]
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(path)])
-    else:
-        subprocess.Popen(["xdg-open", str(path)])
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except OSError:
+        return
 
 
 def needs_confirmation(module: mf.Module) -> bool:
@@ -148,29 +158,70 @@ def launch_module(
     )
 
 
+# GetDriveTypeW values worth offering: a rescue report goes to a USB stick or
+# an internal disk, never to the DVD drive the rescue media booted from.
+DRIVE_REMOVABLE = 2
+DRIVE_FIXED = 3
+
+
+def pick_report_root(drives: list[tuple[int, int]]) -> str | None:
+    """Highest-letter writable volume from (drive index, drive type) pairs.
+
+    Removable volumes win over fixed ones: the stick the operator brought for
+    the job is a better default than the failing machine's own disk. Letters
+    count down from Z: so a freshly plugged stick is preferred over C:.
+    """
+    for wanted in (DRIVE_REMOVABLE, DRIVE_FIXED):
+        for index, kind in sorted(drives, reverse=True):
+            if kind == wanted:
+                return f"{chr(65 + index)}:\\"
+    return None
+
+
 def suggested_report_dir() -> str:
-    """A real disk to start the save dialog in, never the PE ramdisk.
+    """A writable disk to start the save dialog in, never the PE ramdisk.
 
     Everything under X: on the rescue media lives in RAM, so offering X: would
-    invite the operator to save a report that disappears at reboot. Later drive
-    letters are tried first because USB sticks and data disks usually land
-    there.
+    invite the operator to save a report that disappears at reboot. The DVD
+    drive is excluded too: it is the media itself, read-only, and it is what an
+    earlier "first existing letter" rule picked. If nothing qualifies the
+    dialog still opens, just somewhere harmless.
     """
     if pi.os_family() == "windows":
-        mask = 0
+        drives: list[tuple[int, int]] = []
         try:
             import ctypes
 
-            mask = ctypes.windll.kernel32.GetLogicalDrives()
+            kernel32 = ctypes.windll.kernel32
+            mask = kernel32.GetLogicalDrives()
+            # C: is a normal letter for the operator's USB stick inside WinPE,
+            # where the PE ramdisk is X:; skipping C: made the scan miss it.
+            for index in range(2, 26):  # C: .. Z:
+                if not mask & (1 << index):
+                    continue
+                root = f"{chr(65 + index)}:\\"
+                if root.upper() == "X:\\":
+                    continue
+                drives.append((index, kernel32.GetDriveTypeW(root)))
         except Exception:
-            mask = 0
-        for index in range(25, 2, -1):  # Z: back to C:
-            if not mask & (1 << index):
-                continue
-            candidate = f"{chr(65 + index)}:\\"
-            if candidate.upper() == "X:\\" or not Path(candidate).is_dir():
-                continue
-            return candidate
+            drives = []
+        if not drives:
+            # ctypes is not guaranteed in the embedded runtime, so fall back to
+            # "a letter that exists and has free space". A DVD reports zero free
+            # and is excluded, which is what the report must not be saved to.
+            for index in range(25, 1, -1):  # Z: .. C:
+                root = f"{chr(65 + index)}:\\"
+                if root.upper() == "X:\\":
+                    continue
+                try:
+                    usage = shutil.disk_usage(root)
+                except OSError:
+                    continue
+                if usage.free > 0:
+                    drives.append((index, DRIVE_FIXED))
+        chosen = pick_report_root(drives)
+        if chosen:
+            return chosen
     return str(Path.home())
 
 

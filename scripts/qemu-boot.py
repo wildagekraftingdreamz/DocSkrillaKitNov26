@@ -6,6 +6,7 @@ converted from QEMU's PPM to PNG so they can be inspected as images.
 
 Usage: python scripts/qemu-boot.py legacy|uefi [seconds-to-run] [--iso path] [--no-keypress]
                             [--keys tab,ret,...] [--type "command"]
+                            [--disk image] [--steps steps.json]
 
 --keys drives the guest GUI from the keyboard: after the boot frames are
 captured, each named key is sent in order and followed by a frame a few seconds
@@ -118,18 +119,28 @@ class Qmp:
         return str(reply.get("return", ""))
 
 
-# Key names accepted by --keys, mapped to the qcodes QEMU's send-key wants.
+# Key names accepted by --keys and --steps, mapped to the qcodes QEMU's
+# send-key wants. alt-tab matters because the console behind the launcher only
+# receives typing when it has focus.
 QCODES = {
     "tab": ["tab"], "ret": ["ret"], "enter": ["ret"], "esc": ["esc"],
     "spc": ["spc"], "space": ["spc"], "up": ["up"], "down": ["down"],
     "left": ["left"], "right": ["right"], "f5": ["f5"], "f6": ["f6"],
+    "home": ["home"], "end": ["end"], "del": ["delete"],
     "altf4": ["alt", "f4"], "stab": ["shift", "tab"],
+    "alttab": ["alt", "tab"], "ctrltab": ["ctrl", "tab"],
 }
-# Characters --type can send, as the qcodes each one needs.
+# Characters --type and --steps can send, as the qcodes each one needs.
 TYPEMAP = {
     " ": ["spc"], "\\": ["backslash"], ":": ["shift", "semicolon"],
     ".": ["dot"], "-": ["minus"], "_": ["shift", "minus"],
     "/": ["slash"], "=": ["equal"], "\"": ["shift", "apostrophe"],
+    "(": ["shift", "9"], ")": ["shift", "0"], "&": ["shift", "7"],
+    ">": ["shift", "dot"], "<": ["shift", "comma"], "|": ["shift", "backslash"],
+    "'": ["apostrophe"], "*": ["shift", "8"], ",": ["comma"],
+    ";": ["semicolon"], "+": ["shift", "equal"], "!": ["shift", "1"],
+    "?": ["shift", "slash"], "%": ["shift", "5"], "$": ["shift", "4"],
+    "#": ["shift", "3"], "@": ["shift", "2"], "^": ["shift", "6"],
 }
 for _char in "abcdefghijklmnopqrstuvwxyz0123456789":
     TYPEMAP[_char] = [_char]
@@ -148,6 +159,26 @@ def main() -> int:
             print("--iso needs a path")
             return 2
         iso = pathlib.Path(argv[at + 1])
+        del argv[at : at + 2]
+    disk = None
+    if "--disk" in argv:
+        at = argv.index("--disk")
+        if at + 1 >= len(argv):
+            print("--disk needs a path")
+            return 2
+        disk = pathlib.Path(argv[at + 1])
+        del argv[at : at + 2]
+    steps: list[dict] = []
+    if "--steps" in argv:
+        at = argv.index("--steps")
+        if at + 1 >= len(argv):
+            print("--steps needs a JSON file")
+            return 2
+        try:
+            steps = json.loads(pathlib.Path(argv[at + 1]).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"--steps could not be read: {exc}")
+            return 2
         del argv[at : at + 2]
     typed = ""
     if "--type" in argv:
@@ -176,7 +207,8 @@ def main() -> int:
     flags = [arg for arg in argv if arg.startswith("--")]
     positional = [arg for arg in argv if not arg.startswith("--")]
     no_keypress = "--no-keypress" in flags
-    unknown = set(flags) - {"--no-keypress"}
+    usb_disk = "--usb-disk" in flags
+    unknown = set(flags) - {"--no-keypress", "--usb-disk"}
     if unknown:
         print(f"unknown flag(s): {', '.join(sorted(unknown))}")
         return 2
@@ -192,6 +224,9 @@ def main() -> int:
         if not path.is_file():
             print(f"{label} missing: {path}")
             return 2
+    if disk is not None and not disk.is_file():
+        print(f"disk image missing: {disk}")
+        return 2
     print(f"iso      : {iso.name} ({iso.stat().st_size / (1024 * 1024):.1f} MB)")
 
     outdir = ROOT / "work" / "boot" / mode
@@ -208,6 +243,22 @@ def main() -> int:
     args = [str(QEMU), "-m", "4096", "-smp", "1", "-accel", "tcg,thread=single",
             "-cpu", "max", "-vga", "std", "-display", "none", "-cdrom", str(iso),
             "-boot", "d", "-qmp", f"tcp:127.0.0.1:{port},server,nowait"]
+    if disk is not None:
+        # IDE, not virtio: WinPE has no virtio storage driver, so a virtio disk
+        # would simply not appear. This is the second disk a report is saved to.
+        # --usb-disk attaches it as a stick instead, which WinPE mounts on its
+        # own with a drive letter; a plain IDE disk is left unlettered until
+        # diskpart is run, and keyboard input cannot reach the console while the
+        # launcher owns the window.
+        target_disk = disk.resolve()
+        if usb_disk:
+            # -usb gives the machine its default USB controller; without it the
+            # usb-storage device has no bus to attach to.
+            args += ["-usb", "-drive", f"file={target_disk},format=raw,if=none,id=usbstick",
+                     "-device", "usb-storage,drive=usbstick"]
+        else:
+            args += ["-drive", f"file={target_disk},format=raw,if=ide"]
+        print(f"second disk: {disk.name} ({disk.stat().st_size / (1024 * 1024):.0f} MB)")
 
     if mode == "uefi":
         ovmf = ROOT / "vendor" / "qemu" / "share" / "edk2-x86_64-code.fd"
@@ -313,6 +364,45 @@ def main() -> int:
                 if "error" not in reply and shot.is_file():
                     w, h = ppm_to_png(shot, shot.with_suffix(".png"))
                     print(f"  typed: {shot.with_suffix('.png').name}  {w}x{h}")
+
+        # Arbitrary scripted interaction: the launcher has to be driven through
+        # several steps (tab around, type, confirm, screenshot) to prove a button
+        # works, which one --keys list and one --type line cannot express.
+        step_index = 0
+        for action in steps:
+            if proc.poll() is not None:
+                print("  steps: QEMU exited before the script finished")
+                break
+            if "wait" in action:
+                time.sleep(float(action["wait"]))
+            if "keys" in action:
+                for name in action["keys"]:
+                    qmp.send(execute="send-key", arguments={
+                        "keys": [{"type": "qcode", "data": code} for code in QCODES[name]]})
+                    # WinPE under TCG is slow enough to drop closely spaced keys.
+                    time.sleep(0.6)
+                print(f"  steps: keys {','.join(action['keys'])}")
+            if "type" in action:
+                line = action["type"]
+                unsupported = {ch for ch in line if ch not in TYPEMAP}
+                if unsupported:
+                    print(f"  steps: cannot type {sorted(unsupported)!r}; step skipped")
+                else:
+                    for char in line:
+                        qmp.send(execute="send-key", arguments={
+                            "keys": [{"type": "qcode", "data": code} for code in TYPEMAP[char]]})
+                        time.sleep(0.03)
+                    qmp.send(execute="send-key", arguments={"keys": [{"type": "qcode", "data": "ret"}]})
+                    print(f"  steps: typed {len(line)} chars + Enter")
+            if "shot" in action:
+                step_index += 1
+                shot = outdir / f"step{step_index:02d}-{action['shot']}.ppm"
+                reply = qmp.send(execute="screendump", arguments={"filename": str(shot)})
+                if "error" in reply:
+                    print(f"  steps: screendump failed {reply['error']}")
+                elif shot.is_file():
+                    w, h = ppm_to_png(shot, shot.with_suffix(".png"))
+                    print(f"  steps: {shot.with_suffix('.png').name}  {w}x{h}")
 
         if proc.poll() is None:
             qmp.send(execute="quit")

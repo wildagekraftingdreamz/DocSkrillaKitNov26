@@ -300,6 +300,46 @@ through to PXE.
   chain behaved exactly as on `73e27214…`. Frames:
   `work\boot\uefi-259f690e\`; log: `work\boot-uefi-259f.log`.
 
+* **`e6fe15c3…` (633.9 MB) is driven through the launcher from the keyboard,
+  and the save lands on the wrong volume.** The proof boot attaches the NTFS
+  stick as USB storage and scripts the guided flow:
+
+  ```bash
+  python scripts/qemu-boot.py legacy 330 --no-keypress --iso <path> \
+      --disk work/savedisk.img --usb-disk --steps work/steps-prove.json
+  ```
+
+  17 frames, QEMU exit 0. `tab,tab,spc` runs **Diagnose this PC** and
+  `step01-diagnosed.png` shows the result — `6 pass, 2 warn, 1 fail, 2 skipped`,
+  `report: X:\DocSkrillaKit\work\reports\diag-20261130-192944.html` and the
+  RAM-disk hint — with no `WinError 1155` traceback, so the crash that used to
+  follow a successful run is gone. `tab,tab,spc` then opens **Save report to
+  disk…** (`step02-dialog.png`) and `spc` accepts the folder it opened on
+  (`step03-saved.png`):
+
+  ```
+  saved: X:\windows\system32\config\systemprofile\diag-20261130-192944.json
+  saved: X:\windows\system32\config\systemprofile\diag-20261130-192944.html
+  ```
+
+  That is the ramdisk's SYSTEM profile, not the stick: a byte scan of
+  `work/savedisk.img` finds zero `diag-` names, ASCII or UTF-16. **The copy
+  works; the target is wrong.** A console boot with `mountvol` shows the guest
+  has `C:\` (the stick), `X:\` (ramdisk) and two optical letters, so the
+  volume was mounted and the launcher missed it — the drive scan enumerated
+  `range(3, 26)` and `range(25, 2, -1)`, and both skip **C:**, which is the
+  letter WinPE gave the stick. The scan now starts at C:
+  (`tests/test_gui.py`: `test_c_drive_is_a_valid_target`,
+  `test_the_scan_offers_c_drive`), but the media has not been rebuilt with that
+  fix, so a save that lands on the stick is still unproven.
+* **The Run button does not reach a tool in this script.** Six tabs from the
+  Advanced tab leave focus on **Run tool** (`step07-run-focused.png`); the
+  intended `end`,`up` never selected a row (`step05-tree-focused.png` and
+  `step06-selected.png` are byte-identical), so `spc` logged
+  `Select a module first.` in `step08-launched.png` instead of opening a
+  confirmation dialog. The console-typed launches above remain the only in-VM
+  launch evidence.
+
 ## Still unproven
 
 * **Secure Boot.** The image is unsigned; real hardware with Secure Boot on will
@@ -307,13 +347,14 @@ through to PXE.
   disabled (`docs/SECURITY.md`).
 * **Real hardware**, including network drivers: the base WinPE image has no NIC
   driver for most machines, so anything network-dependent is untested.
-* **The launcher's Run button and Save report dialog are unit-tested, not
-  exercised inside the VM.** `launch_module`, the risk-prompt decision, the
-  report copy and the detached spawn are covered by `tests/test_gui.py`, and a
-  detached spawn was proven on the build host (the call returned in under a
-  second while the child wrote a marker file). No frame yet shows the GUI
-  launching a tool, or the save dialog writing to a second disk: the
-  console-typed launches above are still the only in-VM launch evidence.
+* **The launcher's Save dialog now runs in the VM, but not against a USB
+  stick.** `launch_module`, the risk-prompt decision, the report copy and the
+  detached spawn are covered by `tests/test_gui.py`, and the guided flow above
+  proves the dialog opens and copies the bundle — to the ramdisk's SYSTEM
+  profile, because the drive scan skipped C:. The fix is in `gui.py` and
+  unit-tested, but no rebuilt image has booted with it, and no frame yet shows
+  a tool launched by the Run button (the scripted selection never left the
+  button, so Run logged `Select a module first.`).
 * **Most payloads are still unlaunched.** TestDisk and `Autoruns64.exe` are the
   only staged tools started inside the booted VM, and only as far as their first
   prompt (TestDisk's log-file question, Autoruns' license dialog) — no scan or
