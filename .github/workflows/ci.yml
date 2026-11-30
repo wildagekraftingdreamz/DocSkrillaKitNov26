@@ -5,23 +5,42 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      os:
+        description: Runner OS
+        type: choice
+        default: all
+        options: [all, ubuntu-latest, windows-latest, macos-latest]
+      python:
+        description: Python version
+        type: choice
+        default: all
+        options: [all, "3.10", "3.13"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   test:
     name: ${{ matrix.os }} / py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.10", "3.13"]
+        # A manual dispatch can narrow the matrix; push and PR keep the full set.
+        os: >-
+          ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.os != 'all'
+          && format('["{0}"]', inputs.os))
+          || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        python: >-
+          ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.python != 'all'
+          && format('["{0}"]', inputs.python))
+          || '["3.10","3.13"]') }}
 
     defaults:
       run:
